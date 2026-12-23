@@ -1,0 +1,581 @@
+//! Draws the map as an engraver would: water in ruled lines that crowd to the
+//! shore, woods in little trees, hills from the side, towns ruled upright with
+//! the streets left white, houses solid.
+
+use alloc::vec::Vec;
+
+use crate::canvas::{isqrt, Canvas, Rect, Shape, P};
+use crate::format::{each_line, each_ring, each_spot, part, tile_part, Kind, Road};
+use crate::map::{Map, Tile};
+use crate::signs;
+use crate::view::View;
+
+/// The shapes are drawn a little beyond the edge, so that the ruling of the
+/// water knows about a shore just out of sight.
+const MARGIN: i32 = 16;
+
+/// Width of a road in dots, by zoom (rows, a dot is half a metre in the first)
+/// and by class. 0 is not drawn. From 4 on a road is white with a rim.
+const WIDTHS: [[i32; 5]; 10] = [
+    [29, 23, 21, 19, 11],
+    [21, 17, 15, 13, 7],
+    [13, 11, 9, 7, 4],
+    [9, 7, 6, 4, 1],
+    [7, 5, 4, 2, 1],
+    [6, 4, 3, 1, 1],
+    [5, 3, 1, 1, 0],
+    [4, 2, 1, 0, 0],
+    [3, 1, 1, 0, 0],
+    [3, 1, 0, 0, 0],
+];
+
+pub fn road_width(road: Road, shift: u8) -> i32 { WIDTHS[(shift as usize).min(9)].get(road as usize).copied().unwrap_or(1) }
+
+/// A piece of road as it lies on the screen.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub road: Road,
+    pub name: u16,
+    pub tile: u16,
+    from: u32,
+    n: u32,
+}
+
+/// What is needed for one picture. Kept between pictures, so that memory is
+/// asked for only once.
+pub struct Artist {
+    mask: Canvas,
+    shape: Shape,
+    points: Vec<P>,
+    row: Vec<u32>,
+    pub(crate) dots: Vec<(i16, i16)>,
+    pub(crate) pieces: Vec<Piece>,
+    pub(crate) tiles: Vec<(u8, i32, i32)>,
+    /// Where names and signs are already.
+    pub(crate) taken: Canvas,
+}
+
+fn hash(x: i32, y: i32) -> u32 {
+    let h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D) >> 8
+}
+
+fn short(p: P) -> (i16, i16) { (p.0.clamp(-16_000, 16_000) as i16, p.1.clamp(-16_000, 16_000) as i16) }
+
+impl Artist {
+    pub fn new(w: i32, h: i32) -> Self {
+        Self {
+            mask: Canvas::new(w + 2 * MARGIN, h + 2 * MARGIN),
+            shape: Shape::default(),
+            points: Vec::new(),
+            row: Vec::new(),
+            dots: Vec::new(),
+            pieces: Vec::new(),
+            tiles: Vec::new(),
+            taken: Canvas::new(w, h),
+        }
+    }
+
+    pub fn piece(&self, p: &Piece) -> &[(i16, i16)] { &self.dots[p.from as usize..(p.from + p.n) as usize] }
+
+    /// Put a kind of area into the mask.
+    fn cover(&mut self, map: &mut Map, view: &View, q: u8, kind: u8) -> bool {
+        self.mask.clear();
+        let mut any = false;
+        for i in 0..self.tiles.len() {
+            let (l, c, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, c, r) else { continue };
+            any |= self.cover_tile(view, q, kind, &tile, map.header.levels[l as usize].tile);
+        }
+        any
+    }
+
+    fn cover_tile(&mut self, view: &View, q: u8, kind: u8, tile: &Tile, size: u8) -> bool {
+        let to = |p: P| {
+            let d = view.dot(p);
+            ((d.0 + MARGIN) << 4, (d.1 + MARGIN) << 4)
+        };
+        if tile.sea {
+            if kind == part::WATER {
+                let (a, b) = (to(tile.origin), to((tile.origin.0 + (1 << size), tile.origin.1 + (1 << size))));
+                self.mask.fill(Rect::new(a.0 >> 4, a.1 >> 4, (b.0 >> 4) - 1, (b.1 >> 4) - 1), true);
+            }
+            return kind == part::WATER;
+        }
+        let data = tile_part(&tile.bytes, kind);
+        let (shape, mask) = (&mut self.shape, &mut self.mask);
+        shape.clear();
+        each_ring(data, tile.origin, q, &mut self.points, |ring, last| {
+            for i in 0..ring.len() {
+                shape.edge(to(ring[i]), to(ring[(i + 1) % ring.len()]));
+            }
+            if last {
+                shape.fill(mask, true);
+                shape.clear();
+            }
+        });
+        !data.is_empty()
+    }
+
+    /// Each row of the picture with the same row of the mask, in step.
+    fn through(&mut self, c: &mut Canvas, mut f: impl FnMut(i32, &mut u32, u32, u32)) {
+        // The mask is 16 dots wider on the left: half a word.
+        let n = c.stride();
+        let edge = if c.w % 32 == 0 { !0 } else { (1u32 << (c.w % 32)) - 1 };
+        for y in 0..c.h {
+            let m = self.mask.row(y + MARGIN);
+            let row = c.row_mut(y);
+            for i in 0..n {
+                let mut w = m[i] >> MARGIN | m.get(i + 1).copied().unwrap_or(0) << (32 - MARGIN);
+                if i + 1 == n {
+                    w &= edge;
+                }
+                f(y, &mut row[i], w, i as u32);
+            }
+        }
+    }
+
+    /// Rows of dots with `every` between them, staggered, tied to the map.
+    fn stipple(&mut self, c: &mut Canvas, view: &View, every: i32) {
+        let corner = view.corner();
+        for y in 0..c.h {
+            let my = y + corner.1;
+            if my.rem_euclid(every) != 0 {
+                continue;
+            }
+            let stagger = my.div_euclid(every).rem_euclid(2) * every;
+            let first = (-(corner.0 + stagger)).rem_euclid(2 * every);
+            for x in (first..c.w).step_by(2 * every as usize) {
+                if self.mask.get(x + MARGIN, y + MARGIN) {
+                    c.dot(x, y, true);
+                }
+            }
+        }
+    }
+
+    fn rim(&mut self, c: &mut Canvas, dots: bool) {
+        // A dot of the mask beside one that isn't.
+        for y in 0..c.h {
+            for x in 0..c.w {
+                let (mx, my) = (x + MARGIN, y + MARGIN);
+                if x % 32 == 0 && self.mask.row(my)[(mx / 32) as usize] == 0 && self.mask.row(my).get((mx / 32 + 1) as usize).is_none_or(|w| *w == 0) {
+                    continue;
+                }
+                if self.mask.get(mx, my) && !(self.mask.get(mx - 1, my) && self.mask.get(mx + 1, my) && self.mask.get(mx, my - 1) && self.mask.get(mx, my + 1)) && (!dots || (x + y) & 1 == 0) {
+                    c.dot(x, y, true);
+                }
+            }
+        }
+    }
+
+    fn trees(&mut self, c: &mut Canvas, view: &View) {
+        let small = view.shift >= 5;
+        let (sx, sy, set) = if small { (8, 7, &signs::SMALL_TREES) } else { (15, 12, &signs::TREES) };
+        let (tw, th) = if small { (4, 5) } else { (7, 9) };
+        let corner = view.corner();
+        for gy in corner.1.div_euclid(sy) - 1..=(corner.1 + c.h).div_euclid(sy) + 1 {
+            for gx in corner.0.div_euclid(sx) - 1..=(corner.0 + c.w).div_euclid(sx) + 1 {
+                let h = hash(gx, gy);
+                if h % 11 == 0 {
+                    continue;
+                }
+                let x = gx * sx + (gy & 1) * sx / 2 + (h >> 4) as i32 % 4 - corner.0;
+                let y = gy * sy + (h >> 8) as i32 % 3 - corner.1;
+                let (mx, my) = (x + MARGIN, y + MARGIN);
+                let room = [(0, 0), (tw - 1, 0), (0, th - 1), (tw - 1, th - 1), (tw / 2, th / 2)].iter().all(|d| self.mask.get(mx + d.0, my + d.1));
+                if !room {
+                    continue;
+                }
+                // Firs keep to themselves.
+                let fir = hash(gx.div_euclid(5), gy.div_euclid(4)) % 3 == 0;
+                let sign = &set[if fir { 2 } else { (h >> 12) as usize % 2 }];
+                for (i, &row) in sign.iter().enumerate() {
+                    if row != 0 {
+                        let (first, last) = (row.trailing_zeros(), 31 - (row as u32).leading_zeros());
+                        c.span(y + i as i32, x + first as i32, x + last as i32, false);
+                        c.put_bits(x, y + i as i32, row as u32, true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The whole picture but for names, signs and what is on top.
+    pub fn land(&mut self, map: &mut Map, view: &View, c: &mut Canvas) {
+        c.clear();
+        let shift = view.shift;
+        let (l, level) = map.level_for(shift);
+        let q = level.q;
+        let seen = view.units(MARGIN + 6);
+        self.tiles.clear();
+        let (c0, r0) = (map.header.min.0 >> level.tile, map.header.min.1 >> level.tile);
+        for r in seen.y0 >> level.tile..=seen.y1 >> level.tile {
+            for col in seen.x0 >> level.tile..=seen.x1 >> level.tile {
+                if col >= c0 && r >= r0 && col - c0 < level.cols as i32 && r - r0 < level.rows as i32 {
+                    self.tiles.push((l, col - c0, r - r0));
+                }
+            }
+        }
+        let corner = view.corner();
+        if self.cover(map, view, q, part::SAND) {
+            self.stipple(c, view, 2);
+        }
+        if self.cover(map, view, q, part::PARK) {
+            self.stipple(c, view, 4);
+            self.rim(c, true);
+        }
+        if self.cover(map, view, q, part::WOOD) {
+            self.trees(c, view);
+        }
+        if shift >= 3 && self.cover(map, view, q, part::TOWN) {
+            // Upright ruling; the streets are cut out of it below.
+            let every = if shift >= 5 { 2 } else { 3 };
+            let ruled: Vec<u32> = (0..c.stride() as i32).map(|i| (0..32).filter(|b| (corner.0 + i * 32 + b).rem_euclid(every) == 0).fold(0, |m, b| m | 1 << b)).collect();
+            self.through(c, |_, out, m, i| *out = *out & !m | ruled[i as usize] & m);
+        }
+        self.water(map, view, q, c);
+        self.lines(map, view, q, c);
+        self.hills(map, view, q, c);
+        self.buildings(map, view, q, c);
+        self.roads(map, view, c);
+        self.neatline(map, view, c);
+    }
+
+    fn water(&mut self, map: &mut Map, view: &View, q: u8, c: &mut Canvas) {
+        let mut any = self.cover(map, view, q, part::WATER);
+        // Rivers wide enough to have two banks.
+        for i in 0..self.tiles.len() {
+            let (l, col, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, col, r) else { continue };
+            let mask = &mut self.mask;
+            each_line(tile_part(&tile.bytes, part::STREAM), tile.origin, q, &mut self.points, |wide, _, p| {
+                let dots = map.header.units(wide as u32, tile.origin.1) >> view.shift;
+                if dots >= 3 {
+                    any = true;
+                    for w in p.windows(2) {
+                        let (a, b) = (view.dot(w[0]), view.dot(w[1]));
+                        mask.stroke((a.0 + MARGIN, a.1 + MARGIN), (b.0 + MARGIN, b.1 + MARGIN), dots, true);
+                    }
+                }
+            });
+        }
+        if !any {
+            return;
+        }
+        let corner = view.corner();
+        // How near the shore: the land grown a few dots into the water.
+        let water = self.mask.clone();
+        self.mask.bits.iter_mut().for_each(|b| *b = !*b);
+        let n = self.mask.stride();
+        let mut bands: [Vec<u32>; 3] = Default::default();
+        for step in 1..=9 {
+            self.mask.spread(&mut self.row);
+            if let Some(i) = [1, 4, 9].iter().position(|s| *s == step) {
+                bands[i] = self.mask.bits.clone();
+            }
+        }
+        for y in 0..c.h {
+            let at = (y + MARGIN) as usize * n;
+            let v = (y + corner.1).rem_euclid(8);
+            let row = c.row_mut(y);
+            for i in 0..row.len() {
+                let pick = |b: &[u32]| b[at + i] >> MARGIN | b.get(at + i + 1).filter(|_| i + 1 < n).copied().unwrap_or(0) << (32 - MARGIN);
+                let w = pick(&water.bits);
+                if w == 0 {
+                    continue;
+                }
+                // Every other line stops short, and the space between stays clear.
+                let ruled = match v {
+                    0 | 4 => !0,
+                    2 => pick(&bands[2]),
+                    6 => pick(&bands[1]),
+                    _ => 0,
+                };
+                row[i] = row[i] & !w | w & (pick(&bands[0]) | ruled);
+            }
+        }
+        // Nothing beyond the right edge.
+        if c.w % 32 != 0 {
+            let (last, m) = (c.stride() - 1, (1u32 << (c.w % 32)) - 1);
+            (0..c.h).for_each(|y| c.row_mut(y)[last] &= m);
+        }
+    }
+
+    /// Streams, piers and the railway.
+    fn lines(&mut self, map: &mut Map, view: &View, q: u8, c: &mut Canvas) {
+        for i in 0..self.tiles.len() {
+            let (l, col, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, col, r) else { continue };
+            each_line(tile_part(&tile.bytes, part::STREAM), tile.origin, q, &mut self.points, |wide, _, p| {
+                if map.header.units(wide as u32, tile.origin.1) >> view.shift < 3 {
+                    p.windows(2).for_each(|w| {
+                        c.line(view.dot(w[0]), view.dot(w[1]), true, None, 0);
+                    });
+                }
+            });
+            let shape = &mut self.shape;
+            shape.clear();
+            each_ring(tile_part(&tile.bytes, part::PIER), tile.origin, q, &mut self.points, |ring, last| {
+                let to = |p: P| {
+                    let d = view.dot(p);
+                    (d.0 << 4, d.1 << 4)
+                };
+                for i in 0..ring.len() {
+                    shape.edge(to(ring[i]), to(ring[(i + 1) % ring.len()]));
+                }
+                if last {
+                    shape.fill(c, false);
+                    shape.clear();
+                }
+                for i in 0..ring.len() {
+                    c.line(view.dot(ring[i]), view.dot(ring[(i + 1) % ring.len()]), true, None, 0);
+                }
+            });
+        }
+        let (gauge, every) = match view.shift {
+            0 => (5, 14),
+            1 | 2 => (3, 10),
+            _ => (1, 7),
+        };
+        for i in 0..self.tiles.len() {
+            let (l, col, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, col, r) else { continue };
+            each_line(tile_part(&tile.bytes, part::RAIL), tile.origin, q, &mut self.points, |_, _, p| {
+                let mut far = 0;
+                for w in p.windows(2) {
+                    let (a, b) = (view.dot(w[0]), view.dot(w[1]));
+                    c.stroke(a, b, gauge + 2, false);
+                    c.stroke(a, b, if gauge > 1 { gauge } else { 1 }, true);
+                    let (dx, dy) = ((b.0 - a.0) as i64, (b.1 - a.1) as i64);
+                    let long = isqrt((dx * dx + dy * dy) as u64) as i64;
+                    if long == 0 || !view.area().grow(40).meets(&Rect::new(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))) {
+                        continue;
+                    }
+                    // Sleepers across it, or white gaps between two rails.
+                    while far <= long {
+                        let (x, y) = (a.0 + (dx * far / long) as i32, a.1 + (dy * far / long) as i32);
+                        let (nx, ny) = ((-dy * 5 / long / 2) as i32, (dx * 5 / long / 2) as i32);
+                        if gauge > 1 {
+                            let half = every as i64 / 2;
+                            let (ex, ey) = (a.0 + (dx * (far + half).min(long) / long) as i32, a.1 + (dy * (far + half).min(long) / long) as i32);
+                            c.stroke((x, y), (ex, ey), gauge - 2, false);
+                        } else {
+                            c.line((x - nx, y - ny), (x + nx, y + ny), true, None, 0);
+                        }
+                        far += every as i64;
+                    }
+                    far -= long;
+                }
+            });
+        }
+    }
+
+    fn hills(&mut self, map: &mut Map, view: &View, q: u8, c: &mut Canvas) {
+        let mut all: Vec<(i32, i32, u8)> = Vec::new();
+        for i in 0..self.tiles.len() {
+            let (l, col, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, col, r) else { continue };
+            each_spot(tile_part(&tile.bytes, part::POINT), tile.origin, q, |s| {
+                if s.kind == Kind::Hill {
+                    let d = view.dot(s.at);
+                    all.push((d.1, d.0, s.rank));
+                }
+            });
+        }
+        // The nearer ones stand in front.
+        all.sort_unstable();
+        let size = match view.shift {
+            0..=3 => 13,
+            4 => 10,
+            5 => 7,
+            6 => 6,
+            7 => 5,
+            _ => 4,
+        };
+        for (y, x, rank) in all {
+            hill(c, x, y, size * (2 + rank.min(3) as i32), hash(x, y));
+        }
+    }
+
+    fn buildings(&mut self, map: &mut Map, view: &View, q: u8, c: &mut Canvas) {
+        if view.shift > 2 {
+            return;
+        }
+        for i in 0..self.tiles.len() {
+            let (l, col, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, col, r) else { continue };
+            let shape = &mut self.shape;
+            shape.clear();
+            each_ring(tile_part(&tile.bytes, part::BUILDING), tile.origin, q, &mut self.points, |ring, last| {
+                let to = |p: P| {
+                    let d = view.dot(p);
+                    (d.0 << 4, d.1 << 4)
+                };
+                for i in 0..ring.len() {
+                    shape.edge(to(ring[i]), to(ring[(i + 1) % ring.len()]));
+                }
+                if last {
+                    shape.fill(c, true);
+                    shape.clear();
+                }
+            });
+        }
+    }
+
+    fn roads(&mut self, map: &mut Map, view: &View, c: &mut Canvas) {
+        self.dots.clear();
+        self.pieces.clear();
+        let q = map.level_for(view.shift).1.q;
+        let seen = view.area().grow(16);
+        for i in 0..self.tiles.len() {
+            let (l, col, r) = self.tiles[i];
+            let Some(tile) = map.tile(l, col, r) else { continue };
+            let (dots, pieces) = (&mut self.dots, &mut self.pieces);
+            each_line(tile_part(&tile.bytes, part::ROAD), tile.origin, q, &mut self.points, |class, name, p| {
+                let from = dots.len();
+                let (mut lo, mut hi) = ((i16::MAX, i16::MAX), (i16::MIN, i16::MIN));
+                for &p in p {
+                    let d = short(view.dot(p));
+                    if dots.len() == from || dots[dots.len() - 1] != d {
+                        dots.push(d);
+                    }
+                    lo = (lo.0.min(d.0), lo.1.min(d.1));
+                    hi = (hi.0.max(d.0), hi.1.max(d.1));
+                }
+                let there = Rect::new(lo.0 as i32, lo.1 as i32, hi.0 as i32, hi.1 as i32).meets(&seen);
+                if !there || dots.len() < from + 2 {
+                    dots.truncate(from);
+                } else {
+                    pieces.push(Piece { road: Road::from(class & 15), name: name as u16, tile: i as u16, from: from as u32, n: (dots.len() - from) as u32 });
+                }
+            });
+        }
+        let wide = |p: P| (p.0, p.1);
+        let each = |a: &Self, p: &Piece, f: &mut dyn FnMut(P, P)| {
+            for w in a.piece(p).windows(2) {
+                f(wide((w[0].0 as i32, w[0].1 as i32)), wide((w[1].0 as i32, w[1].1 as i32)));
+            }
+        };
+        let shift = view.shift;
+        // Footpaths first: they end where a street begins.
+        for p in self.pieces.iter().filter(|p| p.road >= Road::Path) {
+            let mut phase = 0;
+            let dash = match p.road {
+                Road::Ferry => (6, 6),
+                Road::Steps => (1, 1),
+                _ => (3, 2),
+            };
+            each(self, p, &mut |a, b| {
+                let bold = shift == 0 && p.road != Road::Ferry || p.road == Road::Steps && shift < 2;
+                c.stroke(a, b, if bold { 5 } else { 3 }, false);
+                if p.road == Road::Steps && shift < 2 {
+                    rungs(c, a, b, 3 + 2 * (shift == 0) as i32);
+                } else {
+                    let next = c.line(a, b, true, Some(dash), phase);
+                    if bold {
+                        c.line((a.0, a.1 + 1), (b.0, b.1 + 1), true, Some(dash), phase);
+                    }
+                    phase = next;
+                }
+            });
+        }
+        for p in self.pieces.iter().filter(|p| p.road < Road::Path) {
+            let w = road_width(p.road, shift);
+            if w > 0 {
+                // In a ruled town a thin street is a white cut.
+                if w <= 3 && shift >= 3 {
+                    each(self, p, &mut |a, b| c.stroke(a, b, w + 2, false));
+                } else {
+                    each(self, p, &mut |a, b| c.stroke(a, b, w, true));
+                }
+            }
+        }
+        for p in self.pieces.iter().filter(|p| p.road < Road::Path) {
+            let w = road_width(p.road, shift);
+            if w > 0 && w <= 3 && shift >= 3 {
+                each(self, p, &mut |a, b| c.stroke(a, b, w, true));
+            }
+        }
+        for road in [Road::Service, Road::Street, Road::Second, Road::Main, Road::Motorway] {
+            let w = road_width(road, shift);
+            if w < 4 {
+                continue;
+            }
+            // Big roads have a thicker rim.
+            let rim = if road <= Road::Main && w >= 7 { 4 } else { 2 };
+            for p in self.pieces.iter().filter(|p| p.road == road) {
+                each(self, p, &mut |a, b| c.stroke(a, b, w - rim, false));
+            }
+            if road == Road::Motorway && w >= 5 {
+                for p in self.pieces.iter().filter(|p| p.road == road) {
+                    each(self, p, &mut |a, b| {
+                        c.stroke(a, b, 1 + (w > 13) as i32, true);
+                    });
+                }
+            }
+        }
+    }
+
+    /// The edge of the map: a thin line and a thick one, as on a printed sheet.
+    fn neatline(&mut self, map: &Map, view: &View, c: &mut Canvas) {
+        let (a, b) = (view.dot(map.header.min), view.dot(map.header.max));
+        let inside = Rect::new(a.0, a.1, b.0 - 1, b.1 - 1);
+        if view.area().within(&inside) {
+            return;
+        }
+        for r in [Rect::new(0, 0, c.w, inside.y0 - 1), Rect::new(0, inside.y1 + 1, c.w, c.h), Rect::new(0, 0, inside.x0 - 1, c.h), Rect::new(inside.x1 + 1, 0, c.w, c.h)] {
+            c.fill(r, false);
+        }
+        c.frame(inside, true);
+        for n in 3..6 {
+            c.frame(inside.grow(n), true);
+        }
+    }
+}
+
+/// Little bars across, for steps.
+fn rungs(c: &mut Canvas, a: P, b: P, half: i32) {
+    let (dx, dy) = ((b.0 - a.0) as i64, (b.1 - a.1) as i64);
+    let long = isqrt((dx * dx + dy * dy) as u64) as i64;
+    let mut far = 1;
+    while far < long {
+        let (x, y) = (a.0 + (dx * far / long) as i32, a.1 + (dy * far / long) as i32);
+        let (nx, ny) = ((-dy * half as i64 / long) as i32, (dx * half as i64 / long) as i32);
+        c.line((x - nx, y - ny), (x + nx, y + ny), true, None, 0);
+        far += 3;
+    }
+}
+
+/// A hill seen from the side, `w` dots wide, its foot at `x, y`, dark on the east.
+fn hill(c: &mut Canvas, x: i32, y: i32, w: i32, dice: u32) {
+    let half = w / 2;
+    let tall = w * 9 / 20;
+    if x + w < 0 || x - w > c.w || y < 0 || y - tall > c.h {
+        return;
+    }
+    let lean = (dice % 5) as i32 - 2;
+    let top = |dx: i32| {
+        let t = ((dx - lean).abs() * 256 / half.max(1)).min(256);
+        let k = 256 - t;
+        tall * (k * k / 256 * 5 + k * 3) / 8 / 256
+    };
+    for dx in -half..=half {
+        c.fill(Rect::new(x + dx, y - top(dx), x + dx, y), false);
+    }
+    for dx in -half..half {
+        c.line((x + dx, y - top(dx)), (x + dx + 1, y - top(dx + 1)), true, None, 0);
+    }
+    // Strokes run down the shaded side, longest at the top.
+    let every = if w > 24 { 3 } else { 2 };
+    for (i, dx) in (lean..half).step_by(every).enumerate() {
+        let h = top(dx);
+        let long = h * if i % 2 == 0 { 3 } else { 2 } / 4;
+        c.line((x + dx, y - h), (x + dx + long / 3, y - h + long), true, None, 0);
+    }
+    // One or two on the light side give it a spine.
+    if w > 24 {
+        let dx = lean - half / 4;
+        let h = top(dx);
+        c.line((x + dx, y - h + 2), (x + dx - h / 6, y - h * 2 / 3), true, None, 0);
+    }
+}

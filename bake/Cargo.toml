@@ -1,0 +1,15 @@
+[package]
+name = "atlas-bake"
+version = "0.1.0"
+edition = "2021"
+description = "Makes map files for Atlas: from OpenStreetMap data, or an invented island"
+license = "Apache-2.0"
+
+# Runs on a computer, never on the device. No crates from outside, so that it builds anywhere.
+[dependencies]
+atlas-core = { path = "../core" }
+
+[profile.release]
+debug = 1
+
+[workspace]
