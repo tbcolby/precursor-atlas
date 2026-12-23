@@ -206,7 +206,7 @@ fn shows(t: &Thing, lo: u8) -> bool {
             Bay | Island | Water | Wood => t.rank > 60,
             _ => false,
         },
-        _ => t.kind == City || t.kind == Town && t.rank > 120,
+        _ => matches!(t.kind, City | Town | Island) || t.kind == Hill && t.rank > 2 || t.kind == Bay && t.rank > 60,
     }
 }
 
@@ -250,7 +250,7 @@ fn tiles(world: &World) -> (Vec<u8>, Vec<Level>) {
                 (part::STREAM, 5) => l.wide >= 8,
                 (part::STREAM, 7) => l.wide >= 16,
                 (part::STREAM, 9..) => l.wide >= 60,
-                (_, 9..) => false,
+                (part::RAIL, 9..) => false,
                 _ => true,
             };
             if wanted {

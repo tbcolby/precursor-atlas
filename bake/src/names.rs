@@ -174,7 +174,7 @@ impl Namer {
                 Kind::Police => format!("{town} Police"),
                 Kind::Market => format!("{} Market", dice.pick(&["Butter", "Corn", "Fish", "Flower", "Covered", "Saturday"])),
                 Kind::Playground => format!("{root} Playground"),
-                Kind::Toilets => return String::new(),
+                Kind::Toilets | Kind::BusStop => return String::new(),
                 _ => format!("{who} {}", kind.name()),
             };
             if self.used.insert((usize::MAX - 1, name.clone())) {

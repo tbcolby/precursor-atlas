@@ -9,6 +9,7 @@ pub mod draw;
 pub mod font;
 mod font_data;
 pub mod format;
+pub mod label;
 pub mod map;
 pub mod signs;
 pub mod view;

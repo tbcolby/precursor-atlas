@@ -10,7 +10,9 @@ fn main() {
     let (w, h) = (n(5, 336), n(6, 480));
     let view = View { centre: (n(2, map.header.start.0), n(3, map.header.start.1)), shift: n(4, 3) as u8, w, h };
     let mut c = Canvas::new(w, h);
-    Artist::new(w, h).land(&mut map, &view, &mut c);
+    let mut artist = Artist::new(w, h);
+    artist.land(&mut map, &view, &mut c);
+    artist.labels(&mut map, &view, &mut c, &[], None);
     let mut out = format!("P5 {w} {h} 255\n").into_bytes();
     out.extend((0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| if c.get(x, y) { 0u8 } else { 255 }));
     std::fs::write(&a[1], out).expect("couldn't write");

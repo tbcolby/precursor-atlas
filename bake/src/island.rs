@@ -38,10 +38,10 @@ impl Plan {
 
     /// More than ten thousand streets, for the tests.
     pub fn big() -> Self {
-        let mut towns = vec![(Kind::City, 2600), (Kind::Town, 1100), (Kind::Town, 850), (Kind::Town, 700)];
-        towns.extend([420, 400, 380, 360, 340, 320, 300, 280].map(|n| (Kind::Town, n)));
-        towns.extend((0..18).map(|i| (Kind::Village, 120 - i * 4)));
-        towns.extend([(Kind::Hamlet, 14); 34]);
+        let mut towns = vec![(Kind::City, 2900), (Kind::Town, 1250), (Kind::Town, 950), (Kind::Town, 800)];
+        towns.extend([620, 590, 560, 530, 500, 470, 440, 400].map(|n| (Kind::Town, n)));
+        towns.extend((0..18).map(|i| (Kind::Village, 130 - i * 4)));
+        towns.extend([(Kind::Hamlet, 16); 34]);
         Self { title: "Great Quern", seed: 7, wide: 52_000.0, tall: 66_000.0, towns, row: 26.0 }
     }
 }
@@ -766,7 +766,7 @@ impl Draft {
                 break;
             }
             let start = self.nodes[s.from as usize];
-            let core = dist(start, centre) < reach * 0.24;
+            let core = dist(start, centre) < (reach * 0.3).min(520.0);
             // Not at a sharp angle to what is there.
             let sharp = self.near(start, start, 2.0).iter().any(|&(a, b, _)| {
                 let other = if a == s.from { b } else if b == s.from { a } else { return false };
@@ -794,7 +794,7 @@ impl Draft {
                 };
                 dir = turn(dir, by);
                 let next = add(pos, mul(dir, self.d.range(27.0, 37.0)));
-                if self.wet(next) || dist(next, centre) > reach * 1.3 || self.fence.stops(pos, next, 14.0) {
+                if self.wet(next) || dist(next, centre) > reach * 1.7 || self.fence.stops(pos, next, 14.0) {
                     break;
                 }
                 // Into the first street in the way, a little ahead too.
@@ -826,13 +826,38 @@ impl Draft {
                 }
                 let crowded = near.iter().any(|&(a, b, _)| a != s.from && b != s.from && !ids.contains(&a) && !ids.contains(&b) && off_segment(next, self.nodes[a as usize], self.nodes[b as usize]) < gap);
                 let beside = k == 0 && near.iter().any(|&(a, b, _)| (a == s.from || b == s.from) && off_segment(next, self.nodes[a as usize], self.nodes[b as usize]) < 17.0);
-                if crowded || beside {
+                if beside {
+                    break;
+                }
+                if crowded {
+                    // Bend into the street that is in the way.
+                    let mut to: Option<(f64, u32)> = None;
+                    for &(a, b, _) in &near {
+                        for n in [a, b] {
+                            let q = self.nodes[n as usize];
+                            let far = dist(q, pos);
+                            if n != s.from && !ids.contains(&n) && far > 14.0 && far < 85.0 && dot(unit(sub(q, pos)), dir) > 0.6 && to.is_none_or(|t| far < t.0) {
+                                to = Some((far, n));
+                            }
+                        }
+                    }
+                    if let Some((_, n)) = to {
+                        let q = self.nodes[n as usize];
+                        let last = ids[ids.len() - 1];
+                        let clear = !near.iter().any(|&(a, b, _)| ![a, b].contains(&n) && ![a, b].contains(&last) && meets(pos, q, self.nodes[a as usize], self.nodes[b as usize]).is_some());
+                        // Not along a street that leaves there already.
+                        let apart = !near.iter().any(|&(a, b, _)| (a == n || b == n) && dot(unit(sub(self.nodes[if a == n { b } else { a } as usize], q)), unit(sub(pos, q))) > 0.8);
+                        if clear && apart && !self.fence.stops(pos, add(pos, mul(sub(q, pos), 0.9)), 0.0) {
+                            ids.push(n);
+                            joined = true;
+                        }
+                    }
                     break;
                 }
                 ids.push(self.node(next));
                 pos = next;
             }
-            if ids.len() < if joined { 2 } else { 4 } {
+            if ids.len() < if joined { 2 } else { 3 } {
                 continue;
             }
             if ids.len() == 2 && dist(start, self.nodes[ids[1] as usize]) < 25.0 {
@@ -1469,8 +1494,8 @@ pub fn make(plan: &Plan) -> World {
                 let mut fit = None;
                 if s.d.chance(likely) {
                     // Try again a little smaller before giving up.
-                    for k in [1.0, 0.6] {
-                        let b = boxed(c, along, wide * k, deep);
+                    for (k, back) in [(1.0, 0.0), (0.7, 1.0), (0.5, 1.0), (0.5, 4.0)] {
+                        let b = boxed(add(c, mul(left(along), side * back)), along, wide * k, deep * if k < 0.6 { 0.8 } else { 1.0 });
                         if fit.is_none() && s.clear_of_roads(&b, 0.4) && built.free(&b) {
                             fit = Some(b);
                         }

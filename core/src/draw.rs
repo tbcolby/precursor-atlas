@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::canvas::{isqrt, Canvas, Rect, Shape, P};
+use crate::canvas::{clip_line, isqrt, walk, Canvas, Rect, Shape, P};
 use crate::format::{each_line, each_ring, each_spot, part, tile_part, Kind, Road};
 use crate::map::{Map, Tile};
 use crate::signs;
@@ -21,11 +21,11 @@ const WIDTHS: [[i32; 5]; 10] = [
     [21, 17, 15, 13, 7],
     [13, 11, 9, 7, 4],
     [9, 7, 6, 4, 1],
-    [7, 5, 4, 2, 1],
-    [6, 4, 3, 1, 1],
+    [7, 5, 4, 1, 1],
+    [6, 5, 1, 1, 1],
     [5, 3, 1, 1, 0],
     [4, 2, 1, 0, 0],
-    [3, 1, 1, 0, 0],
+    [3, 2, 1, 0, 0],
     [3, 1, 0, 0, 0],
 ];
 
@@ -268,9 +268,9 @@ impl Artist {
         self.mask.bits.iter_mut().for_each(|b| *b = !*b);
         let n = self.mask.stride();
         let mut bands: [Vec<u32>; 3] = Default::default();
-        for step in 1..=9 {
+        for step in 1..=13 {
             self.mask.spread(&mut self.row);
-            if let Some(i) = [1, 4, 9].iter().position(|s| *s == step) {
+            if let Some(i) = [1, 5, 13].iter().position(|s| *s == step) {
                 bands[i] = self.mask.bits.clone();
             }
         }
@@ -286,9 +286,9 @@ impl Artist {
                 }
                 // Every other line stops short, and the space between stays clear.
                 let ruled = match v {
-                    0 | 4 => !0,
-                    2 => pick(&bands[2]),
-                    6 => pick(&bands[1]),
+                    0 => !0,
+                    4 => pick(&bands[2]),
+                    2 | 6 => pick(&bands[1]),
                     _ => 0,
                 };
                 row[i] = row[i] & !w | w & (pick(&bands[0]) | ruled);
@@ -450,10 +450,9 @@ impl Artist {
                 }
             });
         }
-        let wide = |p: P| (p.0, p.1);
         let each = |a: &Self, p: &Piece, f: &mut dyn FnMut(P, P)| {
             for w in a.piece(p).windows(2) {
-                f(wide((w[0].0 as i32, w[0].1 as i32)), wide((w[1].0 as i32, w[1].1 as i32)));
+                f((w[0].0 as i32, w[0].1 as i32), (w[1].0 as i32, w[1].1 as i32));
             }
         };
         let shift = view.shift;
@@ -479,21 +478,42 @@ impl Artist {
                 }
             });
         }
+        // From afar a street is a white cut through a ruled town, and a thin line
+        // outside it.
+        let cut = |w: i32| w > 0 && w <= 3 && shift >= 3;
+        if self.pieces.iter().any(|p| p.road < Road::Path && cut(road_width(p.road, shift))) {
+            self.cover(map, view, q, part::TOWN);
+        }
+        let town = &self.mask;
+        let each = |a: &Self, p: &Piece, f: &mut dyn FnMut(P, P)| {
+            for w in a.piece(p).windows(2) {
+                f((w[0].0 as i32, w[0].1 as i32), (w[1].0 as i32, w[1].1 as i32));
+            }
+        };
         for p in self.pieces.iter().filter(|p| p.road < Road::Path) {
             let w = road_width(p.road, shift);
-            if w > 0 {
-                // In a ruled town a thin street is a white cut.
-                if w <= 3 && shift >= 3 {
-                    each(self, p, &mut |a, b| c.stroke(a, b, w + 2, false));
-                } else {
-                    each(self, p, &mut |a, b| c.stroke(a, b, w, true));
-                }
+            if cut(w) {
+                let bold = p.road <= Road::Main || p.road == Road::Second && shift < 6;
+                each(self, p, &mut |a, b| c.stroke(a, b, if bold { w + 2 } else { w.max(2) }, false));
+            } else if w > 0 {
+                each(self, p, &mut |a, b| c.stroke(a, b, w, true));
             }
         }
         for p in self.pieces.iter().filter(|p| p.road < Road::Path) {
             let w = road_width(p.road, shift);
-            if w > 0 && w <= 3 && shift >= 3 {
-                each(self, p, &mut |a, b| c.stroke(a, b, w, true));
+            if cut(w) {
+                let bold = p.road <= Road::Main;
+                each(self, p, &mut |a, b| {
+                    if bold {
+                        c.stroke(a, b, w, true);
+                    } else if let Some((a, b)) = clip_line(a, b, &c.area()) {
+                        walk(a, b, |x, y| {
+                            if !town.get(x + MARGIN, y + MARGIN) {
+                                c.dot(x, y, true);
+                            }
+                        });
+                    }
+                });
             }
         }
         for road in [Road::Service, Road::Street, Road::Second, Road::Main, Road::Motorway] {
