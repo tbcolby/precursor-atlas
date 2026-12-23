@@ -345,6 +345,8 @@ pub struct Header {
 }
 
 impl Header {
+    pub fn centre_row(&self) -> i32 { self.min.1 / 2 + self.max.1 / 2 }
+
     pub fn write(&self) -> Vec<u8> {
         let mut b: Vec<u8> = Vec::with_capacity(HEADER);
         b.extend(MAGIC);

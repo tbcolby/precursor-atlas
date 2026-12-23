@@ -1,0 +1,850 @@
+//! What each page looks like. Every dot is drawn here, with the app's own letters.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::atlas::{about, capital, Aim, Atlas, Corner, Do, Item, Page, MENU, STARTS, STRIP};
+use crate::canvas::{clip_line, distance, isqrt, Canvas, Rect, P};
+use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
+use crate::format::{Kind, Mode, Road};
+use crate::route::{self, wind, Route, Turn, WINDS};
+use crate::say;
+use crate::search::name_of;
+use crate::signs;
+use crate::view::View;
+
+const EDGE: i32 = 12;
+/// Height of a row in a list, of one line and of two.
+const ROW: i32 = 26;
+const TALL: i32 = 38;
+
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 3] = [
+    ("On the map", &[
+        ("Arrows", "move the map"),
+        ("+ and -", "nearer and further"),
+        ("Space", "small steps, and back to large ones"),
+        ("Enter", "what is under the cross, and what to do with it"),
+        ("Letters", "find a name"),
+        ("Backspace", "back to where you were looking"),
+        ("F1", "the menu"),
+        ("F2", "find"),
+        ("F3", "find a way, or see the one you have"),
+        ("F4", "leave"),
+    ]),
+    ("Finding", &[
+        ("lib", "the first letters are enough, nearest first"),
+        ("lantren", "one wrong letter is forgiven"),
+        ("cafe harbour", "two words, in any order"),
+        ("14 mill lane", "a house. If the number isn't on the map, the place between its neighbours."),
+        ("pharmacy", "what a place is works too"),
+    ]),
+    ("On the way", &[
+        ("Enter", "at each corner, for the next turn"),
+        ("Left", "the corner before"),
+        ("T", "all the turns"),
+        ("F3", "lost: say which streets cross where you are"),
+        ("M", "on foot, by bike or by car"),
+        ("X", "the way back"),
+        ("", "The map can't tell where you are. It knows only what you say."),
+    ]),
+];
+
+impl Atlas {
+    pub(crate) fn paint(&mut self) {
+        let open = core::mem::replace(&mut self.open, Page::Map);
+        match &open {
+            Page::Map | Page::Card { .. } | Page::Route | Page::Measure | Page::Note { .. } => self.paint_map(&open),
+            Page::Walk => self.paint_walk(),
+            _ => {
+                self.page.clear();
+                self.paint_page(&open);
+            }
+        }
+        self.open = open;
+    }
+
+    // The map.
+
+    /// The map with the way and the names on it, drawn again only if it moved.
+    fn paint_land(&mut self, view: &View) {
+        if self.drawn == Some((*view, self.version)) {
+            return;
+        }
+        let mut c = core::mem::replace(&mut self.land, Canvas::new(1, 1));
+        self.artist.land(&mut self.map, view, &mut c);
+        let mut clear: Vec<Rect> = Vec::new();
+        let around = |p: P| Rect::new(p.0 - 9, p.1 - 9, p.0 + 9, p.1 + 9);
+        if let Some(t) = &self.trip {
+            way_line(&mut c, view, &t.route, t.journey.step as usize);
+            clear.push(around(view.dot(t.route.line[0])));
+            clear.push(around(view.dot(t.route.line[t.route.line.len() - 1])));
+        }
+        let pins = self.my_pins();
+        clear.extend(pins.iter().map(|&i| view.dot(self.pins[i].at)).map(|p| Rect::new(p.0 - 7, p.1 - 17, p.0 + 7, p.1 + 1)));
+        clear.extend(self.here.map(|h| around(view.dot(h))));
+        clear.retain(|r| r.meets(&view.area()));
+        self.placed.clear();
+        self.artist.labels(&mut self.map, view, &mut c, &clear, Some(&mut self.placed));
+        if let Some(t) = &self.trip {
+            let line = &t.route.line;
+            ring(&mut c, view.dot(line[0]));
+            flag(&mut c, view.dot(line[line.len() - 1]));
+        }
+        for &i in pins.iter().rev() {
+            pin(&mut c, view.dot(self.pins[i].at));
+        }
+        if let Some(h) = self.here {
+            you(&mut c, view.dot(h));
+        }
+        self.land = c;
+        self.drawn = Some((*view, self.version));
+    }
+
+    fn paint_map(&mut self, open: &Page) {
+        let view = self.view();
+        self.paint_land(&view);
+        self.page.clone_from(&self.land);
+        let mid = (view.w / 2, view.h / 2);
+        if let Page::Measure = open {
+            let c = &mut self.page;
+            let mut last: Option<P> = None;
+            for p in self.line.iter().chain([&self.centre]) {
+                let d = view.dot(*p);
+                if let Some((a, b)) = last.and_then(|l| clip_line(l, d, &view.area())) {
+                    c.stroke(a, b, 5, false);
+                    c.stroke(a, b, 2, true);
+                }
+                last = Some(d);
+            }
+            for p in &self.line {
+                let d = view.dot(*p);
+                if view.area().has(d) {
+                    c.disc(d, 9, true);
+                    c.disc(d, 5, false);
+                }
+            }
+        }
+        cross(&mut self.page, mid, self.small);
+        self.scale_bar(&view);
+        let top = match open {
+            Page::Card { place, line, list, sel } => self.paint_card(&place.name, line, list, *sel, place.at),
+            Page::Route => self.paint_route(),
+            Page::Measure => self.paint_measure(),
+            Page::Note { text, .. } => {
+                let top = self.panel(96);
+                let c = &mut self.page;
+                BOLD.text(c, EDGE, top + 10, "A note for the pin");
+                field(c, top + 28, text);
+                PLAIN_TEXT.text(c, EDGE, top + 76, "Enter keeps it. A note isn't needed.");
+                top
+            }
+            _ => self.paint_strip(),
+        };
+        if !self.greeted {
+            self.greet();
+        } else if !self.word.is_empty() || !self.trouble.is_empty() {
+            let word = if self.word.is_empty() { &self.trouble } else { &self.word };
+            let lines = BOLD.lines(word, view.w - 48, 3);
+            let high = lines.len() as i32 * 14 + 10;
+            let r = Rect::new(12, top - high - 8, view.w - 13, top - 8);
+            boxed(&mut self.page, r);
+            for (i, l) in lines.iter().enumerate() {
+                BOLD.text_centre(&mut self.page, view.w / 2, r.y0 + 6 + i as i32 * 14, l);
+            }
+        }
+    }
+
+    /// An empty panel at the foot of the page, `high` dots of it. Returns its top.
+    fn panel(&mut self, high: i32) -> i32 {
+        let (w, h) = (self.page.w, self.page.h);
+        self.page.fill(Rect::new(0, h - high, w - 1, h - 1), false);
+        self.page.fill(Rect::new(0, h - high, w - 1, h - high + 1), true);
+        self.page.fill(Rect::new(0, h - high + 4, w - 1, h - high + 4), true);
+        h - high
+    }
+
+    fn paint_strip(&mut self) -> i32 {
+        let top = self.panel(STRIP);
+        let ask = match &self.aim {
+            Aim::Look => None,
+            Aim::Start { .. } | Aim::Here { .. } => Some("Point to the start, then Enter"),
+            Aim::End { .. } => Some("Point to where to go, then Enter"),
+        };
+        let (place, line) = self.under();
+        let w = self.page.w;
+        let c = &mut self.page;
+        let title = ask.unwrap_or(&place.name);
+        let used = TITLE.width(&TITLE.fit(title, w - 2 * EDGE));
+        TITLE.text(c, EDGE, top + 7, &TITLE.fit(title, w - 2 * EDGE));
+        let room = w - 2 * EDGE - used - 10;
+        if ask.is_none() && room > 40 {
+            PLAIN_TEXT.text(c, EDGE + used + 10, top + 10, &PLAIN_TEXT.fit(&line, room));
+        }
+        let keys = if self.trip.is_some() { ["F1 menu", "F2 find", "F3 your way", "Enter more"] } else { ["F1 menu", "F2 find", "F3 way", "Enter more"] };
+        foot(c, &keys);
+        top
+    }
+
+    fn paint_card(&mut self, name: &str, line: &str, list: &[Do], sel: usize, at: P) -> i32 {
+        let rows = list.len() as i32 * 22;
+        let top = self.panel(52 + rows + 6);
+        let c = &mut self.page;
+        let room = c.w - 2 * EDGE;
+        TITLE.text(c, EDGE, top + 11, &TITLE.fit(name, room));
+        PLAIN_TEXT.text(c, EDGE, top + 31, &PLAIN_TEXT.fit(line, room));
+        let pinned = self.pinned(at).is_some();
+        let c = &mut self.page;
+        for (i, d) in list.iter().enumerate() {
+            let text = match d {
+                Do::WayThere => "The way there",
+                Do::WayFrom => "A way from here",
+                Do::Pin if pinned => "Change the note",
+                Do::Pin => "Put a pin here",
+                Do::Unpin => "Take the pin away",
+                Do::IAmHere => "I am here",
+                Do::Measure => "Measure from here",
+            };
+            let y = top + 50 + i as i32 * 22;
+            chosen(c, Rect::new(4, y, c.w - 5, y + 20), i == sel);
+            BOLD.text(c, EDGE + 14, y + 6, text);
+        }
+        top
+    }
+
+    fn paint_route(&mut self) -> i32 {
+        let top = self.panel(92);
+        let miles = self.miles;
+        let Some(t) = &self.trip else { return top };
+        let c = &mut self.page;
+        let room = c.w - 2 * EDGE;
+        PLAIN_TEXT.text(c, EDGE, top + 10, &PLAIN_TEXT.fit(&format!("From {}", t.journey.from.name), room));
+        TITLE.text(c, EDGE, top + 23, &TITLE.fit(&format!("To {}", t.journey.to.name), room));
+        let line = format!("{}, {}, about {}", say::mode(t.route.mode), say::distance(t.route.length as u64, miles), say::time(t.route.cost));
+        BOLD.text(c, EDGE, top + 43, &line);
+        let next = match t.route.mode {
+            Mode::Foot => "M by bike",
+            Mode::Bike => "M by car",
+            Mode::Car => "M on foot",
+        };
+        for (row, keys) in [["Enter start", "T turns", next, "X back"], ["N new way", "C clear", "+ - closer", "F1 menu"]].iter().enumerate() {
+            for (i, k) in keys.iter().enumerate() {
+                PLAIN_TEXT.text(c, EDGE + i as i32 * (room / 4 + 2), top + 62 + row as i32 * 16, k);
+            }
+        }
+        top
+    }
+
+    fn paint_measure(&mut self) -> i32 {
+        let top = self.panel(64);
+        let (long, area) = self.measured();
+        let miles = self.miles;
+        let c = &mut self.page;
+        let mut x = WIDE.text(c, EDGE, top + 9, &say::distance(long, miles));
+        if let Some(a) = area {
+            x = x.max(EDGE + 90) + 12;
+            PLAIN_TEXT.text(c, x, top + 13, &format!("{} inside", say::area(a, miles)));
+        }
+        PLAIN_TEXT.text(c, EDGE, top + 31, "Straight lines, hills not counted");
+        foot(c, &["Enter add a point", "Backspace undo", "Space small steps"]);
+        top
+    }
+
+    /// A length that is round in the units used, about a fifth of the screen.
+    fn scale_bar(&mut self, view: &View) {
+        let h = &self.map.header;
+        // Millimetres in 1024 dots.
+        let mm = (h.scale_at(self.centre.1) as u64) << view.shift << 2;
+        let (steps, text): (&[u64], fn(u64) -> String) = if self.miles {
+            (&[50, 100, 200, 440, 880, 1760, 3520, 8800, 17_600, 35_200, 88_000, 176_000], |y| match y {
+                440 => "1/4 mile".into(),
+                880 => "1/2 mile".into(),
+                1760 => "1 mile".into(),
+                y if y > 1760 => format!("{} miles", y / 1760),
+                y => format!("{y} yards"),
+            })
+        } else {
+            (&[20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000], |m| if m < 1000 { format!("{m} m") } else { format!("{} km", m / 1000) })
+        };
+        let one = if self.miles { 914 } else { 1000 };
+        let dots = |n: u64| (n * one * 1024 / mm.max(1)) as i32;
+        let n = steps.iter().copied().take_while(|&n| dots(n) <= 96).last().unwrap_or(steps[0]);
+        let (long, text) = (dots(n), text(n));
+        let c = &mut self.page;
+        let wide = long.max(PLAIN_TEXT.width(&text)) + 12;
+        let r = Rect::new(6, 6, 6 + wide, 28);
+        c.fill(r, false);
+        c.frame(r, true);
+        PLAIN_TEXT.text(c, 12, 8, &text);
+        // Two halves, the first one black.
+        c.fill(Rect::new(12, 21, 12 + long, 24), true);
+        c.fill(Rect::new(12 + long / 2, 22, 11 + long, 23), false);
+    }
+
+    fn greet(&mut self) {
+        let (w, h) = (self.page.w, self.page.h);
+        let r = Rect::new(18, h - STRIP - 164, w - 19, h - STRIP - 14);
+        boxed(&mut self.page, r);
+        let title = self.map.header.title.clone();
+        let c = &mut self.page;
+        WIDE.text_centre(c, w / 2, r.y0 + 12, &title);
+        let y = PLAIN_TEXT.wrap(c, r.x0 + 16, r.y0 + 36, r.x1 - r.x0 - 32, 4, "Nobody lives here: this island is invented, so that there is something to try. Maps of real places are made on a computer.");
+        let y = BOLD.wrap(c, r.x0 + 16, y + 6, r.x1 - r.x0 - 32, 4, "The arrows move the map, + and - go nearer and further. Type a few letters to find a name: try lib.");
+        PLAIN_TEXT.text(c, r.x0 + 16, y + 6, "Enter begins.");
+    }
+
+    // On the way.
+
+    fn paint_walk(&mut self) {
+        self.page.clear();
+        let Some(t) = &self.trip else { return };
+        let i = (t.journey.step as usize).min(t.route.steps.len() - 1);
+        if self.corner.as_ref().is_none_or(|k| k.step != i) {
+            let at = t.route.steps[i].at;
+            let radius = 170; // units: 85 m on the island
+            let streets = route::close_by(&mut self.map, at, radius * 2);
+            self.corner = Some(Corner { step: i, streets });
+        }
+        let Some(t) = &self.trip else { return };
+        let s = &t.route.steps[i];
+        let last = i + 1 == t.route.steps.len();
+        let name = s.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
+        let (what, onto) = say::turn(s.turn, s.road, &name);
+        let left: u64 = t.route.steps[i..].iter().map(|s| s.length as u64).sum();
+        let time = (t.route.cost as u64 * left / t.route.length.max(1) as u64) as u32;
+        let miles = self.miles;
+        let then = t.route.steps.get(i + 1).map(|n| {
+            let name = n.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
+            (n.turn, say::turn(n.turn, n.road, &name))
+        });
+        let c = &mut self.page;
+        let (w, h) = (c.w, c.h);
+        if let Some(k) = &self.corner {
+            corner_picture(c, Rect::new(0, 24, w - 1, 206), k, s.at, s.came, &t.route, s.mark as usize);
+        }
+        // Roads run out of the picture: cut them off above and below.
+        c.fill(Rect::new(0, 0, w - 1, 23), false);
+        c.fill(Rect::new(0, 207, w - 1, h - 1), false);
+        BOLD.text(c, EDGE, 7, &format!("{} of {}", i + 1, t.route.steps.len()));
+        let rest = if last { String::new() } else { format!("{} left, about {}", say::distance(left, miles), say::time(time)) };
+        PLAIN_TEXT.text_right(c, w - EDGE, 7, &rest);
+        c.fill(Rect::new(0, 22, w - 1, 23), true);
+        c.fill(Rect::new(0, 207, w - 1, 208), true);
+        // The turn in large letters.
+        let mut y = 222;
+        arrow(c, (34, y + 24), 22, s.turn);
+        if last {
+            HUGE.text(c, 70, y + 2, "There!");
+            y += 44;
+            y = TITLE.wrap(c, EDGE, y + 14, w - 2 * EDGE, 3, &t.journey.to.name);
+            PLAIN_TEXT.wrap(c, EDGE, y + 8, w - 2 * EDGE, 2, "Enter ends the way.");
+        } else {
+            WIDE.wrap(c, 70, y + 8, w - 70 - EDGE, 2, &what);
+            y += 54;
+            for l in HUGE.lines(&onto, w - 2 * EDGE, 3) {
+                HUGE.text(c, EDGE, y, &l);
+                y += 34;
+            }
+            let base = h - 92;
+            if y + 12 < base {
+                WIDE.text(c, EDGE, y + 10, &format!("Go {}", say::distance(s.length as u64, miles)));
+            }
+            c.fill(Rect::new(EDGE, base, w - 1 - EDGE, base), true);
+            if let Some((turn, (what, onto))) = then {
+                arrow(c, (30, base + 30), 11, turn);
+                let to = if onto.is_empty() { t.journey.to.name.clone() } else { onto };
+                PLAIN_TEXT.text(c, 56, base + 14, &format!("Then: {}", what.to_lowercase()));
+                TITLE.text(c, 56, base + 28, &TITLE.fit(&to, w - 56 - EDGE));
+            }
+        }
+        foot(c, &["Enter I'm at the corner", "Left back", "T turns", "F3 lost"]);
+    }
+
+    // Pages of text.
+
+    fn paint_page(&mut self, open: &Page) {
+        match open {
+            Page::Find { sel } => self.paint_find(*sel),
+            Page::Menu { sel } => {
+                head(&mut self.page, "Atlas");
+                let miles = self.miles;
+                let trip = self.trip.is_some();
+                for (i, item) in MENU.iter().enumerate() {
+                    let (text, key) = match item {
+                        Item::Find => ("Find a name", "F2"),
+                        Item::Way if trip => ("The way you have", "F3"),
+                        Item::Way => ("Find a way", "F3"),
+                        Item::Where => ("Say where I am", ""),
+                        Item::Pins => ("Pins", ""),
+                        Item::Measure => ("Measure", ""),
+                        Item::Whole => ("See the whole map", ""),
+                        Item::Units if miles => ("Distances in kilometres", ""),
+                        Item::Units => ("Distances in miles", ""),
+                        Item::Help => ("Keys", ""),
+                        Item::About => ("About this map", ""),
+                        Item::Leave => ("Leave", "F4"),
+                    };
+                    let c = &mut self.page;
+                    let y = 40 + i as i32 * 34;
+                    chosen(c, Rect::new(4, y, c.w - 5, y + 30), i == *sel);
+                    TITLE.text(c, EDGE + 14, y + 8, text);
+                    PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 11, key);
+                }
+                foot(&mut self.page, &["Enter open", "Backspace the map"]);
+            }
+            Page::Ask { sel } => {
+                head(&mut self.page, "Where are you?");
+                let c = &mut self.page;
+                let y = PLAIN_TEXT.wrap(c, EDGE, 42, c.w - 2 * EDGE, 3, "The map can't tell. The easiest is to read the names of two streets at a corner.");
+                for (i, text) in STARTS.iter().enumerate() {
+                    let y = y + 10 + i as i32 * 34;
+                    chosen(c, Rect::new(4, y, c.w - 5, y + 30), i == *sel);
+                    TITLE.text(c, EDGE + 14, y + 8, text);
+                }
+                foot(c, &["Enter choose", "Backspace never mind"]);
+            }
+            Page::Cross { street, list, sel } => {
+                head(&mut self.page, &format!("{street} and"));
+                let c = &mut self.page;
+                let rows = ((c.h - 40 - 20) / ROW) as usize;
+                let from = first(*sel, list.len(), rows);
+                for (i, (_, name)) in list.iter().enumerate().skip(from).take(rows) {
+                    let y = 36 + (i - from) as i32 * ROW;
+                    chosen(c, Rect::new(4, y, c.w - 5, y + ROW - 2), i == *sel);
+                    TITLE.text(c, EDGE + 14, y + 5, &TITLE.fit(name, c.w - 2 * EDGE - 30));
+                }
+                more(c, from, rows, list.len(), 36, 36 + rows as i32 * ROW);
+                foot(c, &["Enter this one", "a letter jumps", "Backspace other street"]);
+            }
+            Page::Turns { sel } => self.paint_turns(*sel),
+            Page::Pins { sel } => self.paint_pins(*sel),
+            Page::Help { page } => {
+                let (title, lines) = HELP[*page];
+                head(&mut self.page, title);
+                let c = &mut self.page;
+                let mut y = 42;
+                for (key, what) in lines {
+                    if key.is_empty() {
+                        y = PLAIN_TEXT.wrap(c, EDGE, y + 6, c.w - 2 * EDGE, 3, what) + 8;
+                        continue;
+                    }
+                    BOLD.text(c, EDGE, y, key);
+                    y = PLAIN_TEXT.wrap(c, 108, y, c.w - 108 - EDGE, 4, what) + 12;
+                }
+                PLAIN_TEXT.text_right(c, c.w - EDGE, 10, &format!("{} of {}", page + 1, HELP.len()));
+                foot(c, &["Down more", "Up back", "Backspace the map"]);
+            }
+            Page::About => {
+                let head_ = self.map.header.clone();
+                head(&mut self.page, &head_.title);
+                let c = &mut self.page;
+                let room = c.w - 2 * EDGE;
+                let y = BOLD.wrap(c, EDGE, 44, room, 3, &head_.credit);
+                let y = PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 8, &head_.note);
+                let wide = head_.decimetres((head_.min.0, head_.centre_row()), (head_.max.0, head_.centre_row())) as u64;
+                let high = head_.decimetres((head_.min.0, head_.min.1), (head_.min.0, head_.max.1)) as u64;
+                let y = PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 2, &format!("The sheet is {} wide and {} high.", say::distance(wide, self.miles), say::distance(high, self.miles)));
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 8, "Maps grow old: a street may be new, or gone. The map can't tell where you are, and times are only a guess from the kind of road.");
+                foot(c, &["Any key the map"]);
+            }
+            _ => {}
+        }
+    }
+
+    fn paint_find(&mut self, sel: usize) {
+        let title = match &self.aim {
+            Aim::Look => "Find",
+            Aim::Start { .. } => "Start from",
+            Aim::End { .. } => "Way to",
+            Aim::Here { .. } => "You are on which street?",
+        };
+        head(&mut self.page, title);
+        let streets = self.streets_only();
+        let (centre, miles) = (self.centre, self.miles);
+        let c = &mut self.page;
+        let w = c.w;
+        field(c, 36, &self.typed);
+        let mut y = 86;
+        if self.typed.trim().is_empty() {
+            let tips: &[&str] = if streets { &["Read the name off a sign and type its first letters. Next comes the street that crosses it."] } else { &["The first letters are enough, and what is nearest to where you are looking comes first.", "Try a street, a town, library, pub, station, or a house like 14 mill lane."] };
+            for t in tips {
+                y = PLAIN_TEXT.wrap(c, EDGE, y, w - 2 * EDGE, 4, t) + 10;
+            }
+            foot(c, &["Backspace the map"]);
+            return;
+        }
+        if self.found.hits.is_empty() {
+            y = TITLE.wrap(c, EDGE, y, w - 2 * EDGE, 2, "Nothing has that name") + 6;
+            PLAIN_TEXT.wrap(c, EDGE, y, w - 2 * EDGE, 3, "Type fewer letters, or only one of the words.");
+            foot(c, &["Backspace takes a letter back"]);
+            return;
+        }
+        if self.found.guessed {
+            SLANT.text(c, EDGE, y - 4, "Nothing quite like that. Close to it:");
+            y += 14;
+        }
+        let rows = ((c.h - y - 22) / TALL) as usize;
+        let from = first(sel, self.found.hits.len(), rows);
+        for (i, h) in self.found.hits.iter().enumerate().skip(from).take(rows) {
+            let top = y + (i - from) as i32 * TALL;
+            let r = &h.record;
+            chosen(c, Rect::new(4, top, w - 5, top + TALL - 3), i == sel);
+            if r.kind != Kind::Street && !r.kind.is_nature() && !r.kind.is_settled() {
+                for (k, &row) in signs::for_kind(r.kind).iter().enumerate() {
+                    c.put_bits(EDGE, top + 12 + k as i32, row as u32, true);
+                }
+            }
+            let far = say::distance(h.far as u64, miles);
+            let d = (r.at.0 - centre.0, r.at.1 - centre.1);
+            BOLD.text_right(c, w - EDGE, top + 5, &far);
+            if h.far > 100 {
+                PLAIN_TEXT.text_right(c, w - EDGE, top + 20, WINDS[wind(d) as usize]);
+            }
+            let room = w - EDGE - 30 - 10 - BOLD.width(&far) - 8;
+            let name = match h.number {
+                Some((n, _)) => format!("{n} {}", r.name),
+                None => r.name.clone(),
+            };
+            TITLE.text(c, 30, top + 3, &TITLE.fit(&name, room));
+            let what = match (r.kind, h.number) {
+                (_, Some((_, false))) => "about there,",
+                (Kind::Street, _) => "",
+                (k, _) => k.name(),
+            };
+            PLAIN_TEXT.text(c, 30, top + 20, &PLAIN_TEXT.fit(&capital(&about(what, &h.town, r.near)), w - 30 - 90));
+        }
+        more(c, from, rows, self.found.hits.len(), y, y + rows as i32 * TALL);
+        foot(c, &["Up Down choose", "Enter go there"]);
+    }
+
+    fn paint_turns(&mut self, sel: usize) {
+        head(&mut self.page, "The turns");
+        let Some(t) = &self.trip else { return };
+        let steps = &t.route.steps;
+        let miles = self.miles;
+        let line = format!("{}, {}", say::distance(t.route.length as u64, miles), say::time(t.route.cost));
+        let w = self.page.w;
+        PLAIN_TEXT.text_right(&mut self.page, w - EDGE, 10, &line);
+        let rows = ((self.page.h - 36 - 20) / TALL) as usize;
+        let from = first(sel, steps.len(), rows);
+        for (i, s) in steps.iter().enumerate().skip(from).take(rows) {
+            let name = s.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
+            let (what, mut onto) = say::turn(s.turn, s.road, &name);
+            if s.turn == Turn::End {
+                onto.clone_from(&t.journey.to.name);
+            }
+            let c = &mut self.page;
+            let y = 36 + (i - from) as i32 * TALL;
+            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            arrow(c, (25, y + 17), 10, s.turn);
+            PLAIN_TEXT.text(c, 48, y + 4, &what);
+            let far = if s.turn == Turn::End { String::new() } else { say::distance(s.length as u64, miles) };
+            BOLD.text_right(c, c.w - EDGE, y + 20, &far);
+            TITLE.text(c, 48, y + 16, &TITLE.fit(&onto, c.w - 48 - EDGE - BOLD.width(&far) - 8));
+        }
+        let c = &mut self.page;
+        more(c, from, rows, steps.len(), 36, 36 + rows as i32 * TALL);
+        foot(c, &["Enter go on from here", "Backspace the map"]);
+    }
+
+    fn paint_pins(&mut self, sel: usize) {
+        head(&mut self.page, "Pins");
+        let mine = self.my_pins();
+        if mine.is_empty() {
+            let c = &mut self.page;
+            PLAIN_TEXT.wrap(c, EDGE, 44, c.w - 2 * EDGE, 4, "There are none yet. On the map, press Enter where one should go, then choose Put a pin here.");
+            foot(c, &["Backspace the map"]);
+            return;
+        }
+        let rows = ((self.page.h - 36 - 20) / ROW) as usize;
+        let from = first(sel, mine.len(), rows);
+        for (i, &p) in mine.iter().enumerate().skip(from).take(rows) {
+            let name = self.pin_name(p);
+            let far = say::distance(self.map.header.decimetres(self.centre, self.pins[p].at) as u64, self.miles);
+            let c = &mut self.page;
+            let y = 36 + (i - from) as i32 * ROW;
+            chosen(c, Rect::new(4, y, c.w - 5, y + ROW - 2), i == sel);
+            BOLD.text_right(c, c.w - EDGE, y + 7, &far);
+            TITLE.text(c, EDGE + 6, y + 5, &TITLE.fit(&name, c.w - 2 * EDGE - 20 - BOLD.width(&far)));
+        }
+        let c = &mut self.page;
+        more(c, from, rows, mine.len(), 36, 36 + rows as i32 * ROW);
+        foot(c, &["Enter see it", "Backspace the map"]);
+    }
+}
+
+// Pieces of a page.
+
+fn head(c: &mut Canvas, title: &str) {
+    WIDE.text(c, EDGE, 6, &WIDE.fit(title, c.w - 2 * EDGE));
+    c.fill(Rect::new(0, 27, c.w - 1, 28), true);
+    c.fill(Rect::new(0, 31, c.w - 1, 31), true);
+}
+
+/// Keys and what they do, spread over the last line.
+fn foot(c: &mut Canvas, keys: &[&str]) {
+    let y = c.h - 14;
+    let total: i32 = keys.iter().map(|k| PLAIN_TEXT.width(k)).sum();
+    let gap = if keys.len() > 1 { ((c.w - 2 * EDGE - total) / (keys.len() as i32 - 1)).min(28) } else { 0 };
+    let mut x = EDGE;
+    for k in keys {
+        x = PLAIN_TEXT.text(c, x, y, k) + gap - 1;
+    }
+}
+
+fn chosen(c: &mut Canvas, r: Rect, yes: bool) {
+    if yes {
+        c.frame(r, true);
+        c.frame(r.grow(-1), true);
+    }
+}
+
+fn boxed(c: &mut Canvas, r: Rect) {
+    c.fill(r.grow(3), false);
+    c.frame(r.grow(2), true);
+    c.frame(r.grow(1), true);
+    c.frame(r.grow(-1), true);
+}
+
+/// Where one writes.
+fn field(c: &mut Canvas, y: i32, text: &str) {
+    let r = Rect::new(EDGE - 4, y, c.w - 1 - EDGE + 4, y + 36);
+    c.frame(r, true);
+    c.frame(r.grow(-1), true);
+    let room = c.w - 2 * EDGE - 16;
+    let (style, down) = if HUGE.width(text) > room { (TITLE, 10) } else { (HUGE, 1) };
+    // The end of it, if it is long.
+    let mut from = 0;
+    while style.width(&text[from..]) > room {
+        from += text[from..].chars().next().map_or(1, char::len_utf8);
+    }
+    let x = if text.is_empty() { EDGE + 4 } else { style.text(c, EDGE + 4, y + down, &text[from..]) };
+    c.fill(Rect::new(x + 1, y + 6, x + 2, y + 30), true);
+}
+
+/// The first row to show so that the chosen one is seen.
+fn first(sel: usize, n: usize, rows: usize) -> usize { sel.saturating_sub(rows / 2).min(n.saturating_sub(rows)) }
+
+/// Which part of a list is seen.
+fn more(c: &mut Canvas, from: usize, rows: usize, n: usize, top: i32, bottom: i32) {
+    if n > rows {
+        let high = bottom - top - 4;
+        let (a, b) = (from as i32 * high / n as i32, (from + rows).min(n) as i32 * high / n as i32);
+        c.fill(Rect::new(c.w - 3, top + a, c.w - 2, top + b), true);
+    }
+}
+
+fn cross(c: &mut Canvas, (x, y): P, small: bool) {
+    for (wide, on) in [(1, false), (0, true)] {
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (a, b) = ((x + dx * 5, y + dy * 5), (x + dx * 13, y + dy * 13));
+            c.fill(Rect::new(a.0.min(b.0) - wide, a.1.min(b.1) - wide, a.0.max(b.0) + wide, a.1.max(b.1) + wide), on);
+        }
+    }
+    c.fill(Rect::new(x - 1, y - 1, x + 1, y + 1), false);
+    c.dot(x, y, true);
+    if small {
+        // A frame at the size of a small step.
+        c.frame(Rect::new(x - 17, y - 17, x + 17, y + 17), false);
+        c.frame(Rect::new(x - 16, y - 16, x + 16, y + 16), true);
+    }
+}
+
+/// Where a way starts.
+fn ring(c: &mut Canvas, p: P) {
+    c.disc(p, 15, false);
+    c.disc(p, 13, true);
+    c.disc(p, 7, false);
+}
+
+fn flag(c: &mut Canvas, (x, y): P) {
+    c.disc((x, y), 9, false);
+    c.fill(Rect::new(x - 2, y - 21, x + 14, y - 8), false);
+    c.fill(Rect::new(x - 2, y - 21, x + 2, y), false);
+    c.fill(Rect::new(x - 1, y - 20, x, y), true);
+    for i in 0..6 {
+        c.fill(Rect::new(x + 1, y - 19 + i, x + 13 - i, y - 19 + i), true);
+        c.fill(Rect::new(x + 1, y - 9 - i, x + 13 - i, y - 9 - i), true);
+    }
+    c.disc((x, y), 5, true);
+}
+
+fn pin(c: &mut Canvas, (x, y): P) {
+    c.disc((x, y - 10), 15, false);
+    (0..8).for_each(|i| c.fill(Rect::new(x - 2 - i / 2, y - i, x + 2 + i / 2, y - i), false));
+    c.disc((x, y - 10), 11, true);
+    (0..8).for_each(|i| c.fill(Rect::new(x - i / 2, y - i, x + i / 2, y - i), true));
+    c.disc((x, y - 10), 5, false);
+}
+
+/// Where one said one is.
+fn you(c: &mut Canvas, p: P) {
+    c.disc(p, 17, false);
+    c.disc(p, 15, true);
+    c.disc(p, 11, false);
+    c.disc(p, 7, true);
+}
+
+/// The way: a wide dark line with a light one in it, thin where one has been.
+fn way_line(c: &mut Canvas, view: &View, r: &Route, step: usize) {
+    let done = r.steps.get(step).filter(|_| step > 0).map_or(0, |s| s.mark as usize);
+    let area = view.area().grow(12);
+    let mut last: Option<P> = None;
+    let mut line: Vec<(P, P, bool)> = Vec::new();
+    for (i, p) in r.line.iter().enumerate() {
+        let d = view.dot(*p);
+        let Some(l) = last else {
+            last = Some(d);
+            continue;
+        };
+        // Points on one another add nothing.
+        if (d.0 - l.0).abs().max((d.1 - l.1).abs()) < 3 && i + 1 < r.line.len() && i != done {
+            continue;
+        }
+        if let Some((a, b)) = clip_line(l, d, &area) {
+            line.push((a, b, i > done));
+        }
+        last = Some(d);
+    }
+    for (width, on) in [(9, false), (7, true), (3, false)] {
+        for &(a, b, ahead) in &line {
+            let width = if ahead { width } else { width - 3 };
+            if width > 0 && !(width == 4 && !on) {
+                c.stroke(a, b, width, on);
+            }
+        }
+    }
+}
+
+/// An arrow for a turn, in a square of `2 * r` around `at`.
+fn arrow(c: &mut Canvas, at: P, r: i32, turn: Turn) {
+    let wide = (r / 4).max(3) | 1;
+    let line = |c: &mut Canvas, a: P, b: P| c.stroke((at.0 + a.0, at.1 + a.1), (at.0 + b.0, at.1 + b.1), wide, true);
+    let k = r * 7 / 10;
+    let tip = |c: &mut Canvas, from: P, to: P| {
+        line(c, from, to);
+        // Two barbs, the shaft turned by a quarter and shortened.
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let long = distance((0, 0), (dx, dy)).max(1) as i32;
+        let (ux, uy) = (dx * r * 6 / 10 / long, dy * r * 6 / 10 / long);
+        line(c, to, (to.0 - ux - uy, to.1 - uy + ux));
+        line(c, to, (to.0 - ux + uy, to.1 - uy - ux));
+    };
+    let mut bend = |to: P| {
+        line(c, (0, r), (0, 0));
+        tip(c, (0, 0), to);
+    };
+    match turn {
+        Turn::Start(w) => {
+            let d = [(0, -r), (k, -k), (r, 0), (k, k), (0, r), (-k, k), (-r, 0), (-k, -k)][w as usize & 7];
+            tip(c, (-d.0 / 2, -d.1 / 2), d);
+            c.disc((at.0 - d.0 / 2, at.1 - d.1 / 2), wide + 4, true);
+        }
+        Turn::Straight => tip(c, (0, r), (0, -r)),
+        Turn::SlightLeft => bend((-k, -k)),
+        Turn::Left => bend((-r, 0)),
+        Turn::SharpLeft => bend((-k, k)),
+        Turn::SlightRight => bend((k, -k)),
+        Turn::Right => bend((r, 0)),
+        Turn::SharpRight => bend((k, k)),
+        Turn::Back => {
+            line(c, (r / 2, r), (r / 2, -r / 2));
+            line(c, (r / 2, -r / 2), (-r / 2, -r / 2));
+            tip(c, (-r / 2, -r / 2), (-r / 2, r));
+        }
+        Turn::Ring(n) => {
+            c.disc(at, 2 * r + 1, true);
+            c.disc(at, 2 * r + 1 - 2 * wide, false);
+            let style: Style = if r > 14 { WIDE } else { BOLD };
+            let text = format!("{n}");
+            style.text_centre(c, at.0 + 1, at.1 - style.rise() + style.capital() / 2, &text);
+        }
+        Turn::End => {
+            c.disc(at, 2 * r + 1, true);
+            c.disc(at, 2 * r + 1 - 2 * wide, false);
+            c.disc(at, r, true);
+        }
+    }
+}
+
+/// The streets at a corner as one sees them coming, straight ahead at the top.
+fn corner_picture(c: &mut Canvas, r: Rect, k: &Corner, at: P, came: P, way: &Route, mark: usize) {
+    let long = isqrt((came.0 as i64 * came.0 as i64 + came.1 as i64 * came.1 as i64) as u64).max(1) as i64;
+    let mid = ((r.x0 + r.x1) / 2, r.y0 + (r.y1 - r.y0) * 6 / 10);
+    // `came` turned to point up. Units become dots at four to three.
+    let to = |p: P| -> P {
+        let (x, y) = (p.0 as i64 - at.0 as i64, p.1 as i64 - at.1 as i64);
+        let (cx, cy) = (came.0 as i64, came.1 as i64);
+        let (u, v) = ((-x * cy + y * cx) / long, (x * cx + y * cy) / long);
+        (mid.0 + (u * 3 / 4) as i32, mid.1 - (v * 3 / 4) as i32)
+    };
+    let inner = r.grow(-1);
+    let mut draw = |points: &[P], width: i32, on: bool| {
+        for w in points.windows(2) {
+            // Cut a little outside, so that no round end shows.
+            if let Some((a, b)) = clip_line(to(w[0]), to(w[1]), &inner.grow(20)) {
+                c.stroke(a, b, width, on);
+            }
+        }
+    };
+    let width = |road: Road| match road {
+        Road::Motorway | Road::Main => 26,
+        Road::Second => 22,
+        Road::Street => 18,
+        Road::Service => 13,
+        Road::Path | Road::Steps => 7,
+        Road::Ferry => 5,
+    };
+    for on in [true, false] {
+        for e in &k.streets {
+            draw(&e.points, width(e.road) + if on { 4 } else { 0 }, on);
+        }
+    }
+    // The way through, from a little before to a little after.
+    let limit = 230i64;
+    let near = |p: &P| distance(*p, at) < limit;
+    let mut part: Vec<P> = Vec::new();
+    let mark = mark.min(way.line.len() - 1);
+    let mut i = mark;
+    let mut before: Vec<P> = Vec::new();
+    while i > 0 && near(&way.line[i]) {
+        i -= 1;
+        before.push(way.line[i]);
+    }
+    part.extend(before.into_iter().rev());
+    part.push(at);
+    let mut far = 0;
+    for w in way.line[mark..].windows(2) {
+        let long = distance(w[0], w[1]);
+        let left = 130 - far;
+        if left <= 0 {
+            break;
+        }
+        if long > left {
+            let f = |a: i32, b: i32| a + ((b as i64 - a as i64) * left / long.max(1)) as i32;
+            part.push((f(w[0].0, w[1].0), f(w[0].1, w[1].1)));
+            break;
+        }
+        far += long;
+        part.push(w[1]);
+    }
+    part.dedup();
+    draw(&part, 8, true);
+    if let [.., a, b] = part[..] {
+        if mark + 1 < way.line.len() {
+            let (a, b) = (to(a), to(b));
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let long = distance((0, 0), (dx, dy)).max(1) as i32;
+            // A solid head: strokes from the tip back to both sides.
+            for s in -12..=12 {
+                let base = (b.0 - dy * s / long, b.1 + dx * s / long);
+                let tip = (b.0 + dx * 18 / long, b.1 + dy * 18 / long);
+                if let Some((p, q)) = clip_line(base, tip, &inner) {
+                    c.stroke(p, q, 2, true);
+                }
+            }
+        } else {
+            flag(c, to(at));
+        }
+    }
+}

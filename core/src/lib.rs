@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+pub mod atlas;
 pub mod canvas;
 pub mod draw;
 pub mod font;
@@ -11,7 +12,10 @@ mod font_data;
 pub mod format;
 pub mod label;
 pub mod map;
+mod pages;
 pub mod route;
+pub mod saved;
+pub mod say;
 pub mod search;
 pub mod signs;
 pub mod stream;

@@ -235,6 +235,18 @@ fn around(map: &mut Map, p: P, reach: i32, mut f: impl FnMut(&mut Map, u32) -> i
     Some(())
 }
 
+/// All streets that pass within `reach` units of `p`.
+pub fn close_by(map: &mut Map, p: P, reach: i32) -> Vec<Edge> {
+    let mut out: Vec<Edge> = Vec::new();
+    around(map, p, reach, |map, id| {
+        if out.len() < 80 && !out.iter().any(|e| e.id == id) {
+            out.extend(edge(map, id).filter(|e| e.nearest(p).off <= reach as u32));
+        }
+        reach
+    });
+    out
+}
+
 /// The nearest street that `want` agrees to, within `reach` units.
 pub fn nearest(map: &mut Map, p: P, reach: i32, want: impl Fn(&Edge) -> bool) -> Option<Spot> {
     let mut best: Option<Spot> = None;
@@ -332,6 +344,8 @@ pub struct Step {
     pub length: u32,
     /// Which point of the line it is at.
     pub mark: u32,
+    /// The direction one comes by.
+    pub came: P,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -535,7 +549,8 @@ fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -
         let mark = r.line.len().saturating_sub(1) as u32;
         let at = part.first().copied().unwrap_or(e.points[0]);
         let on_ring = e.bits & ROUNDABOUT != 0;
-        let mut step = |turn: Turn| r.steps.push(Step { turn, at, road: e.road, name: e.name, length: 0, mark });
+        let came = before.as_ref().map_or(ahead, |b| b.1);
+        let mut step = |turn: Turn| r.steps.push(Step { turn, at, road: e.road, name: e.name, length: 0, mark, came });
         match &before {
             None => step(Turn::Start(wind(ahead))),
             Some((old, came)) => {
@@ -595,8 +610,8 @@ fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -
     if let Some(s) = r.steps.last_mut() {
         s.length += r.length - told;
     }
-    let (road, name) = before.map_or((Road::Street, None), |b| (b.0.road, b.0.name));
-    r.steps.push(Step { turn: Turn::End, at: end, road, name, length: 0, mark: r.line.len() as u32 - 1 });
+    let (road, name, came) = before.map_or((Road::Street, None, (0, -1)), |b| (b.0.road, b.0.name, b.1));
+    r.steps.push(Step { turn: Turn::End, at: end, road, name, length: 0, mark: r.line.len() as u32 - 1, came });
     Some(r)
 }
 

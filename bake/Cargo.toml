@@ -8,6 +8,8 @@ license = "Apache-2.0"
 # Runs on a computer, never on the device. No crates from outside, so that it builds anywhere.
 [dependencies]
 atlas-core = { path = "../core" }
+# The keys that the app understands, to try it out with.
+precursor-appkit-core = { git = "https://github.com/tbcolby/xous-dev-toolkit" }
 
 [profile.release]
 debug = 1
