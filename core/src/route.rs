@@ -342,6 +342,8 @@ pub struct Route {
     pub length: u32,
     pub line: Vec<P>,
     pub steps: Vec<Step>,
+    /// The edges it takes, in order.
+    pub edges: Vec<u32>,
     /// Crossings looked at.
     pub looked: u32,
 }
@@ -516,7 +518,7 @@ pub fn wind(d: P) -> u8 {
 pub const WINDS: [&str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
 
 fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -> Option<Route> {
-    let mut r = Route { mode, cost, length: 0, line: Vec::new(), steps: Vec::new(), looked };
+    let mut r = Route { mode, cost, length: 0, line: Vec::new(), steps: Vec::new(), edges: legs.iter().map(|l| l.edge).collect(), looked };
     let mut before: Option<(Edge, P)> = None;
     // Exits passed, while on a roundabout, and the direction one came by.
     let mut ring: Option<(u8, usize)> = None;
@@ -524,8 +526,9 @@ fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -
         let e = edge(map, leg.edge)?;
         let mut part = Vec::new();
         e.stretch(leg.from, leg.to, &mut part);
+        r.length += leg.from.abs_diff(leg.to);
+        // Too short to have a direction.
         if part.len() < 2 && legs.len() > 1 {
-            r.length += leg.from.abs_diff(leg.to);
             continue;
         }
         let ahead = heading(part.iter().copied());
@@ -573,10 +576,10 @@ fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -
                 }
             }
         }
-        let length = leg.from.abs_diff(leg.to);
-        r.length += length;
+        // What has been gone since the last step, short pieces too.
+        let told: u32 = r.steps.iter().map(|s| s.length).sum();
         if let Some(s) = r.steps.last_mut() {
-            s.length += length;
+            s.length += r.length - told;
         }
         let came = heading(part.iter().rev().copied());
         // Bends of less than a metre are left out.
@@ -588,6 +591,10 @@ fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -
         before = Some((e, (-came.0, -came.1)));
     }
     let end = *r.line.last()?;
+    let told: u32 = r.steps.iter().map(|s| s.length).sum();
+    if let Some(s) = r.steps.last_mut() {
+        s.length += r.length - told;
+    }
     let (road, name) = before.map_or((Road::Street, None), |b| (b.0.road, b.0.name));
     r.steps.push(Step { turn: Turn::End, at: end, road, name, length: 0, mark: r.line.len() as u32 - 1 });
     Some(r)

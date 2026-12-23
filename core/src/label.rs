@@ -138,6 +138,9 @@ impl Artist {
             for (i, &row) in signs::for_kind(s.kind).iter().enumerate() {
                 c.put_bits(x - 4, y - 4 + i as i32, row as u32, true);
             }
+            if let Some(t) = tell {
+                t.push(Placed { text: String::new(), boxes: alloc::vec![sign] });
+            }
             if shift > 1 && !(shift == 2 && s.rank >= 40) {
                 return;
             }
@@ -174,9 +177,7 @@ impl Artist {
             };
             boxes.clear();
             for (i, line) in lines.iter().enumerate() {
-                let w = style.width(line);
-                let top = y + dy + i as i32 * tall;
-                boxes.push(Rect::new(left(w) - 1, top - rise.min(2), left(w) + w + 1, top + style.capital() + 2));
+                boxes.push(style.ink(left(style.width(line)), y + dy + i as i32 * tall - rise, line));
             }
             if dotted {
                 boxes.push(Rect::new(x - 3, y - 3, x + 3, y + 3));
@@ -193,7 +194,7 @@ impl Artist {
             }
             // Ruling between the letters would strike them out.
             if s.kind.is_settled() || matches!(s.kind, Kind::Bay | Kind::Water | Kind::Island | Kind::Beach) {
-                boxes.iter().take(lines.len()).for_each(|b| c.fill(Rect::new(b.x0, b.y0 + 1, b.x1, b.y1 - 1), false));
+                boxes.iter().take(lines.len()).for_each(|b| c.fill(b.grow(1), false));
             }
             for (i, line) in lines.iter().enumerate() {
                 over(style, c, left(style.width(line)), y + dy + i as i32 * tall - rise, line);
@@ -252,16 +253,30 @@ impl Artist {
                     if !along(&line, from, text, style, width, &mut letters) {
                         continue;
                     }
+                    let up = style.rise() - style.capital();
                     for l in &letters {
-                        let (wide, tall) = (style.advance(l.c), style.capital());
-                        boxes.push(if l.turned { Rect::new(l.x - tall, l.y - wide + 1, l.x + 1, l.y) } else { Rect::new(l.x, l.y, l.x + wide - 1, l.y + tall + 1) });
+                        let b = style.ink(0, 0, l.c.encode_utf8(&mut [0; 4]));
+                        // Turned, a row becomes a column and the letter climbs.
+                        boxes.push(if l.turned {
+                            Rect::new(l.x + b.y0 + 1 - style.rise(), l.y - b.x1, l.x + b.y1 + 1 - style.rise(), l.y - b.x0)
+                        } else {
+                            b.shift(l.x, l.y - up)
+                        });
+                    }
+                    // Nothing may stand between two letters of a word either.
+                    for i in 1..letters.len() {
+                        let (a, b) = (boxes[i - 1], boxes[i]);
+                        boxes.push(Rect::new(a.x0.min(b.x0), a.y0.min(b.y0), a.x1.max(b.x1), a.y1.max(b.y1)));
                     }
                     let at = letters[letters.len() / 2];
                     let far = |d: &(u32, P)| d.0 != key || ((d.1 .0 - at.x) as i64).pow(2) + ((d.1 .1 - at.y) as i64).pow(2) > AGAIN * AGAIN;
                     if !done.iter().all(far) || !self.claim(&boxes, area) {
                         continue;
                     }
-                    let up = style.rise() - style.capital();
+                    // On the hatching of a town a rim isn't enough.
+                    if (3..=5).contains(&view.shift) {
+                        boxes.iter().take(letters.len()).for_each(|b| c.fill(b.grow(1), false));
+                    }
                     // First the rim of all, so that it doesn't cut into a neighbour.
                     for l in &letters {
                         if l.turned { style.halo_up(c, l.x, l.y, l.c) } else { style.halo(c, l.x, l.y - up, l.c) }
@@ -283,8 +298,7 @@ impl Artist {
 fn over(style: Style, c: &mut Canvas, x: i32, y: i32, text: &str) {
     if style.double {
         // Two passes of a rim, as the letters are twice as big.
-        let r = Rect::new(x - 2, y, x + style.width(text) + 2, y + style.height());
-        c.fill(r, false);
+        c.fill(style.ink(x, y, text).grow(1), false);
         style.text(c, x, y, text);
     } else {
         style.text_over(c, x, y, text);

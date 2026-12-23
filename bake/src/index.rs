@@ -102,7 +102,7 @@ fn pages(world: &World, list: BTreeMap<String, Vec<Entry>>, out: &mut Index) {
     let cell = |v: i32, lo: i32, hi: i32| ((v as i64 - lo as i64) * 255 / (hi as i64 - lo as i64)).clamp(0, 255) as u8;
     let mut page: Vec<u8> = Vec::new();
     let mut before: Vec<u8> = Vec::new();
-    let mut close = |page: &mut Vec<u8>, out: &mut Index| {
+    let close = |page: &mut Vec<u8>, out: &mut Index| {
         if !page.is_empty() {
             let n = page.len() as u16;
             out.pages.extend(n.to_le_bytes());

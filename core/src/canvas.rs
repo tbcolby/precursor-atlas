@@ -18,6 +18,8 @@ pub struct Rect {
 impl Rect {
     pub const fn new(x0: i32, y0: i32, x1: i32, y1: i32) -> Self { Self { x0, y0, x1, y1 } }
 
+    pub fn shift(self, x: i32, y: i32) -> Self { Self::new(self.x0 + x, self.y0 + y, self.x1 + x, self.y1 + y) }
+
     pub fn grow(&self, n: i32) -> Self { Self::new(self.x0 - n, self.y0 - n, self.x1 + n, self.y1 + n) }
 
     pub fn within(&self, o: &Rect) -> bool { self.x0 >= o.x0 && self.y0 >= o.y0 && self.x1 <= o.x1 && self.y1 <= o.y1 }

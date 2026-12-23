@@ -42,6 +42,33 @@ pub struct Net {
     pub arms: Vec<Vec<(u32, bool)>>,
 }
 
+impl Net {
+    /// The node of the world that a crossing was.
+    pub fn node(&self, crossing: usize) -> u32 { self.nodes[crossing] }
+
+    /// What each edge is called in a file made from this: the edges are in the same order.
+    pub fn ids(&self, file: &[u8]) -> Vec<u32> {
+        let Ok(head) = Header::read(file) else { return Vec::new() };
+        let wide = file[head.sections[JUNCTIONS].0 as usize] as usize;
+        let (start, len) = head.sections[EDGES];
+        let mut t = Take::new(&file[start as usize..(start + len) as usize]);
+        let mut out = Vec::new();
+        t.bytes(4);
+        for _ in &self.edges {
+            out.push(len - t.left.len() as u32);
+            t.bytes(2 * wide + 2);
+            t.var();
+            t.var();
+            let n = t.var().unwrap_or(1);
+            t.bytes(8);
+            for _ in 0..2 * (n - 1) {
+                t.zig();
+            }
+        }
+        out
+    }
+}
+
 /// Cut the ways into edges.
 pub fn cut(world: &World) -> Net {
     let mut uses = vec![0u32; world.nodes.len()];

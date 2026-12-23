@@ -103,7 +103,10 @@ pub fn fold(c: char) -> impl Iterator<Item = char> {
         'æ' | 'Æ' => ('a', Some('e')),
         'œ' | 'Œ' => ('o', Some('e')),
         'þ' | 'Þ' => ('t', Some('h')),
-        'ð' | 'Ð' => ('d', None),
+        'ð' | 'Ð' | 'đ' | 'Đ' => ('d', None),
+        'ł' | 'Ł' => ('l', None),
+        'ħ' | 'Ħ' => ('h', None),
+        'ı' => ('i', None),
         _ => (plain(c).0, None),
     };
     a.to_lowercase().next().into_iter().chain(b)
@@ -232,6 +235,24 @@ impl Style {
                 }
             }
         }
+    }
+
+    /// The box around the ink of a text whose top left is at `x, y`.
+    pub fn ink(&self, x: i32, y: i32, text: &str) -> Rect {
+        let mut all = Rect::new(i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        let (mut at, k) = (x, self.zoom());
+        for ch in text.chars() {
+            self.dots(ch, |row, bits| {
+                if bits != 0 {
+                    all.x0 = all.x0.min(at + bits.trailing_zeros() as i32 * k);
+                    all.x1 = all.x1.max(at + (32 - bits.leading_zeros() as i32) * k - 1);
+                    all.y0 = all.y0.min(y + row * k);
+                    all.y1 = all.y1.max(y + (row + 1) * k - 1);
+                }
+            });
+            at += self.advance(ch);
+        }
+        if all.x1 < all.x0 { Rect::new(x, y, x, y) } else { all }
     }
 
     /// One letter with its top left at `x, y`.
