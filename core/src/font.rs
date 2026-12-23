@@ -393,6 +393,8 @@ mod tests {
                 assert_eq!(find(face, c).glyph.code, c as u32, "{c}");
             }
         }
+        // Said on every map made from OpenStreetMap.
+        assert_eq!(find(Face::Plain, '©').glyph.code, '©' as u32);
         for c in ' '..='~' {
             assert!(c == ' ' || matches!(c, '^' | '`' | '{' | '|' | '}' | '~') || find(Face::Plain, c).glyph.code == c as u32, "{c}");
         }

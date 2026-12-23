@@ -285,12 +285,12 @@ impl Atlas {
         let (w, h) = (self.page.w, self.page.h);
         let r = Rect::new(18, h - STRIP - 164, w - 19, h - STRIP - 14);
         boxed(&mut self.page, r);
-        let title = self.map.header.title.clone();
+        let (title, credit) = (self.map.header.title.clone(), self.map.header.credit.clone());
         let c = &mut self.page;
         WIDE.text_centre(c, w / 2, r.y0 + 12, &title);
-        let y = PLAIN_TEXT.wrap(c, r.x0 + 16, r.y0 + 36, r.x1 - r.x0 - 32, 4, "Nobody lives here: this island is invented, so that there is something to try. Maps of real places are made on a computer.");
-        let y = BOLD.wrap(c, r.x0 + 16, y + 6, r.x1 - r.x0 - 32, 4, "The arrows move the map, + and - go nearer and further. Type a few letters to find a name: try lib.");
-        PLAIN_TEXT.text(c, r.x0 + 16, y + 6, "Enter begins.");
+        let y = PLAIN_TEXT.wrap(c, r.x0 + 16, r.y0 + 38, r.x1 - r.x0 - 32, 3, &credit);
+        let y = BOLD.wrap(c, r.x0 + 16, y + 8, r.x1 - r.x0 - 32, 4, "The arrows move the map, + and - go nearer and further. Type a few letters to find a name, such as lib for a library.");
+        PLAIN_TEXT.text(c, r.x0 + 16, y + 8, "Enter begins.");
     }
 
     // On the way.

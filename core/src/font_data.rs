@@ -2,8 +2,8 @@
 
 use crate::font::Glyph;
 
-/// 95 letters, sorted by code.
-pub static PLAIN: [Glyph; 95] = [
+/// 96 letters, sorted by code.
+pub static PLAIN: [Glyph; 96] = [
     Glyph { code: 33, width: 1, top: 1, rows: &[1, 1, 1, 1, 1, 1, 0, 1] },
     Glyph { code: 34, width: 3, top: 1, rows: &[5, 5, 5] },
     Glyph { code: 35, width: 5, top: 2, rows: &[10, 31, 10, 10, 31, 10] },
@@ -92,6 +92,7 @@ pub static PLAIN: [Glyph; 95] = [
     Glyph { code: 120, width: 5, top: 3, rows: &[17, 10, 4, 4, 10, 17] },
     Glyph { code: 121, width: 5, top: 3, rows: &[17, 17, 17, 10, 10, 4, 4, 3] },
     Glyph { code: 122, width: 5, top: 3, rows: &[31, 8, 4, 2, 1, 31] },
+    Glyph { code: 169, width: 8, top: 1, rows: &[60, 66, 153, 133, 133, 153, 66, 60] },
     Glyph { code: 176, width: 3, top: 1, rows: &[2, 5, 2] },
     Glyph { code: 183, width: 1, top: 5, rows: &[1] },
     Glyph { code: 8592, width: 6, top: 3, rows: &[4, 2, 63, 2, 4] },
