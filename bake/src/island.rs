@@ -80,7 +80,7 @@ struct Noise(u64);
 impl Noise {
     fn corner(&self, x: i64, y: i64) -> Pt {
         let mut d = Dice::new(self.0 ^ (x as u64).wrapping_mul(0x9E37_79B1) ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
-        d.next();
+        d.roll();
         let a = d.part() * TAU;
         (a.cos(), a.sin())
     }
@@ -524,7 +524,7 @@ fn rivers(g: &mut Ground, d: &mut Dice, namer: &mut Namer) -> Water {
             continue;
         }
         let mut ring = blob(d, at, r, 40);
-        let rough = Noise(d.next());
+        let rough = Noise(d.roll());
         ring.iter_mut().for_each(|p| *p = add(*p, mul(unit(sub(*p, at)), r * 0.3 * rough.layers(mul(*p, 1.0 / 130.0), 3))));
         let reach = (1.6 * r / g.cell) as i32;
         let (cc, cr) = ((c % g.cols) as i32, (c / g.cols) as i32);
@@ -594,7 +594,7 @@ fn settle(plan: &Plan, g: &Ground, d: &mut Dice, namer: &mut Namer) -> Vec<Town>
 impl Draft {
     /// Roads from town to town, sharing the way where they can.
     fn country(&mut self) {
-        let step = if self.ground.cell > 40.0 { 3 } else { 3 };
+        let step = 3;
         let mut net: HashMap<usize, u32> = HashMap::new();
         let snap = |g: &Ground, p: Pt| {
             let k = |v: f64| ((v / g.cell / step as f64).round() * step as f64) as usize;
@@ -745,7 +745,7 @@ impl Draft {
         }
         let (centre, reach, want) = (self.towns[t].at, self.towns[t].reach, self.towns[t].streets);
         let mut heap: BinaryHeap<Sprout> = BinaryHeap::new();
-        let bend = Noise(self.d.next());
+        let bend = Noise(self.d.roll());
         let key = |d: &mut Dice, p: Pt| dist(p, centre) / reach + d.range(0.0, 0.3);
         for w in 0..self.ways.len() {
             let nodes = self.ways[w].nodes.clone();
@@ -1682,7 +1682,9 @@ pub fn make(plan: &Plan) -> World {
     rings.extend(coast.iter().map(|r| ring(r)));
     areas.push(Area { part: part::WATER, rings });
 
+    // Beside the largest town, so that the cross doesn't stand on its name.
     let start = units(s.towns[0].at);
+    let start = (start.0 + 640, start.1 + 720);
     World {
         title: plan.title.into(),
         credit: "An invented island. No real place, no real people.".into(),

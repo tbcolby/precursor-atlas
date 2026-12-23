@@ -3,6 +3,7 @@
 pub mod build;
 pub mod graph;
 pub mod index;
+#[allow(clippy::type_complexity, clippy::needless_range_loop, clippy::approx_constant)]
 pub mod island;
 pub mod names;
 pub mod osm;

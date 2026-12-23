@@ -164,10 +164,8 @@ impl Artist {
         } else {
             &around
         };
-        if dotted {
-            if self.taken.any(Rect::new(x - 3, y - 3, x + 3, y + 3)) {
-                return;
-            }
+        if dotted && self.taken.any(Rect::new(x - 3, y - 3, x + 3, y + 3)) {
+            return;
         }
         for &(dx, dy, set) in places {
             let left = |w: i32| match set {

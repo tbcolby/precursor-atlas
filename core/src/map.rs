@@ -11,7 +11,8 @@ use crate::format::{Header, Level, Take, ALL_SEA, BLOCK, ENTRY, HEADER, SECTIONS
 pub trait Source {
     /// Fill `out` from `at`. False if that can't be done.
     fn read(&mut self, at: u32, out: &mut [u8]) -> bool;
-    fn len(&mut self) -> u32;
+    /// Bytes in the file. 0 if it can't be told.
+    fn size(&mut self) -> u32;
 }
 
 impl Source for &'static [u8] {
@@ -26,7 +27,7 @@ impl Source for &'static [u8] {
         }
     }
 
-    fn len(&mut self) -> u32 { <[u8]>::len(self) as u32 }
+    fn size(&mut self) -> u32 { <[u8]>::len(self) as u32 }
 }
 
 const PAGE: usize = 4096;
@@ -79,7 +80,7 @@ impl Map {
             return Err("This is not a map file.");
         }
         let header = Header::read(&head)?;
-        if source.len() < header.length {
+        if source.size() < header.length {
             return Err("Part of this map is missing.");
         }
         Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, reads: Reads::default() })

@@ -183,7 +183,7 @@ impl Source for Broken {
         }
     }
 
-    fn len(&mut self) -> u32 { ORLOCK.len() as u32 }
+    fn size(&mut self) -> u32 { ORLOCK.len() as u32 }
 }
 
 #[test]

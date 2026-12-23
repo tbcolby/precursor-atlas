@@ -313,7 +313,7 @@ pub fn build(world: &World, index: &Index) -> Graph {
             let w = &world.ways[e.way];
             small(&mut edges, 0, wide);
             small(&mut edges, 0, wide);
-            let bits = w.one_way as u8 * ONE_WAY | w.bike_both as u8 * BIKE_BOTH_WAYS | w.roundabout as u8 * ROUNDABOUT | w.bridge as u8 * BRIDGE;
+            let bits = [(w.one_way, ONE_WAY), (w.bike_both, BIKE_BOTH_WAYS), (w.roundabout, ROUNDABOUT), (w.bridge, BRIDGE)].iter().filter(|b| b.0).fold(0, |all, b| all | b.1);
             edges.push(w.road as u8 | w.access << 4);
             edges.push(bits);
             edges.var(e.length);
@@ -333,10 +333,10 @@ pub fn build(world: &World, index: &Index) -> Graph {
         for (m, (r, _)) in ladders.iter().enumerate() {
             r.copies.iter().enumerate().for_each(|(k, c)| copies[c.0 as usize].push((m, k)));
         }
-        for j in 0..net.places.len() {
+        for (arms, copies) in net.arms.iter().zip(&copies) {
             place.push(at);
-            let doubles: usize = copies[j].iter().map(|&(m, k)| 1 + 2 * wide + 1 + wide * ladders[m].0.copies[k].3.len()).sum();
-            at += (8 + 3 * wide + 2 + wide * net.arms[j].len() + doubles) as u32;
+            let doubles: usize = copies.iter().map(|&(m, k)| 1 + 2 * wide + 1 + wide * ladders[m].0.copies[k].3.len()).sum();
+            at += (8 + 3 * wide + 2 + wide * arms.len() + doubles) as u32;
         }
         for (e, &at) in net.edges.iter().zip(&edge_at) {
             for (k, j) in [e.from, e.to].into_iter().enumerate() {

@@ -306,7 +306,7 @@ fn tiles(world: &World) -> (Vec<u8>, Vec<Level>) {
                         b.extend(whole);
                     }
                 }
-                for (i, p) in t.parts.iter().enumerate().filter(|(i, p)| !p.is_empty() && !(t.sea && *i == part::WATER as usize)) {
+                for (i, p) in t.parts.iter().enumerate().filter(|(i, p)| !p.is_empty() && (!t.sea || *i != part::WATER as usize)) {
                     b.push(i as u8);
                     b.var(p.len() as u32);
                     b.extend(p);

@@ -80,7 +80,7 @@ pub fn edge(map: &mut Map, id: u32) -> Option<Edge> {
     let mut s = Stream::new(map, EDGES, id);
     let ends = [s.fixed(w)?, s.fixed(w)?];
     let (class, bits, length, name, n) = (s.u8()?, s.u8()?, s.var()?, s.var()?, s.var()?);
-    if n < 2 || n > 5000 {
+    if !(2..=5000).contains(&n) {
         return None;
     }
     let mut at = (s.i32()?, s.i32()?);

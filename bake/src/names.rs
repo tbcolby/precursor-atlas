@@ -11,7 +11,7 @@ pub struct Dice(u64);
 impl Dice {
     pub fn new(seed: u64) -> Self { Self(seed ^ 0x9E37_79B9_7F4A_7C15) }
 
-    pub fn next(&mut self) -> u64 {
+    pub fn roll(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ z >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -19,10 +19,10 @@ impl Dice {
         z ^ z >> 31
     }
 
-    pub fn upto(&mut self, n: usize) -> usize { (self.next() % n.max(1) as u64) as usize }
+    pub fn upto(&mut self, n: usize) -> usize { (self.roll() % n.max(1) as u64) as usize }
 
     /// From 0 to 1.
-    pub fn part(&mut self) -> f64 { (self.next() >> 11) as f64 / (1u64 << 53) as f64 }
+    pub fn part(&mut self) -> f64 { (self.roll() >> 11) as f64 / (1u64 << 53) as f64 }
 
     pub fn range(&mut self, a: f64, b: f64) -> f64 { a + (b - a) * self.part() }
 
@@ -145,7 +145,7 @@ impl Namer {
                     _ => format!("The {who} Arms"),
                 },
                 Kind::Cafe => format!("{} {}", dice.pick(&["Blue", "Little", "Copper", "Corner", "Sunday", "Paper"]), dice.pick(&["Kettle", "Teapot", "Spoon", "Saucer", "Cup", "Crumb"])),
-                Kind::Restaurant => format!("{}", dice.pick(&["The Long Table", "Salt and Smoke", "The Net Loft", "Seven Plates", "The Oyster Shed", "Table Nine", "The Copper Pan", "The Slow Goose"])),
+                Kind::Restaurant => dice.pick(&["The Long Table", "Salt and Smoke", "The Net Loft", "Seven Plates", "The Oyster Shed", "Table Nine", "The Copper Pan", "The Slow Goose"]).to_string(),
                 Kind::Bakery => format!("{who}'s Bakery"),
                 Kind::Shop => format!("{who} and {}", dice.pick(&["Daughters", "Sons", "Friends", "Sister", "Company"])),
                 Kind::Pharmacy => format!("{who}'s Pharmacy"),

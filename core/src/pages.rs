@@ -709,7 +709,7 @@ fn way_line(c: &mut Canvas, view: &View, r: &Route, step: usize) {
     for (width, on) in [(9, false), (7, true), (3, false)] {
         for &(a, b, ahead) in &line {
             let width = if ahead { width } else { width - 3 };
-            if width > 0 && !(width == 4 && !on) {
+            if width > 0 {
                 c.stroke(a, b, width, on);
             }
         }
@@ -816,7 +816,7 @@ fn corner_picture(c: &mut Canvas, r: Rect, k: &Corner, at: P, came: P, way: &Rou
     let mut far = 0;
     for w in way.line[mark..].windows(2) {
         let long = distance(w[0], w[1]);
-        let left = 130 - far;
+        let left = 100 - far;
         if left <= 0 {
             break;
         }
