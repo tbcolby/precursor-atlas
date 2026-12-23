@@ -1,0 +1,14 @@
+{
+    "atlas": {
+        "context_name": "Atlas",
+        "menu_name": {
+            "appmenu.atlas": {
+                "en": "Atlas",
+                "en-tts": "Atlas",
+                "fr": "Atlas",
+                "ja": "Atlas",
+                "zh": "Atlas"
+            }
+        }
+    }
+}
