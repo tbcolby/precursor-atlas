@@ -1,0 +1,416 @@
+//! The maps on the device, and getting one from a computer. Storage and network
+//! are the app's: it is told what to do with an `Order` and says how it went.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use precursor_appkit_core::keys::Key;
+
+use crate::atlas::{Atlas, Page, ORLOCK};
+use crate::canvas::{Canvas, Rect};
+use crate::font::{BOLD, HUGE, PLAIN_TEXT, TITLE};
+use crate::format::Header;
+use crate::pages::{chosen, field, first, foot, head, more, EDGE, TALL};
+use crate::say;
+use crate::shelf::Kept;
+
+/// Something only the app can do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Order {
+    /// Say with `shelf` which maps there are.
+    List,
+    /// Open this one. `None`: the island.
+    Open(Option<String>),
+    Remove(String),
+    /// Call the computer and take the map it has, or have it make one first.
+    Get(Wish),
+    Stop,
+}
+
+/// What was filled in to get a map.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Wish {
+    pub address: String,
+    pub code: String,
+    /// A zip code, or a latitude and longitude. Empty: what the computer offers.
+    pub place: String,
+    pub quarter_miles: u32,
+}
+
+/// How the call to the computer is going.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Line {
+    #[default]
+    Idle,
+    Calling,
+    /// The computer is making the map, and what it is at.
+    Working(String),
+    Getting { done: u32, of: u32 },
+    Checking { done: u32, of: u32 },
+    /// It is on the shelf: its id and name.
+    Done(String, String),
+    /// Why not.
+    Failed(String),
+}
+
+impl Line {
+    fn busy(&self) -> bool { matches!(self, Self::Calling | Self::Working(_) | Self::Getting { .. } | Self::Checking { .. }) }
+}
+
+/// Lines of the form: what stands before them, and the longest text they take.
+const FIELDS: [(&str, usize); 4] = [("Address", 40), ("Code", 19), ("Zip code", 24), ("Miles", 5)];
+
+/// What was typed into the form. The code isn't saved.
+#[derive(Clone, Default)]
+pub(crate) struct Form {
+    pub text: [String; 4],
+}
+
+fn quarters(miles: &str) -> Option<u32> {
+    let (whole, part) = miles.split_once('.').unwrap_or((miles, ""));
+    let part = match part {
+        "" | "0" | "00" => 0,
+        "25" => 1,
+        "5" | "50" => 2,
+        "75" => 3,
+        _ => return None,
+    };
+    let whole: u32 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    whole.checked_mul(4)?.checked_add(part).filter(|q| (1..=40).contains(q))
+}
+
+pub(crate) fn island() -> Header { Header::read(ORLOCK).expect("the map in the app is tested") }
+
+fn island_id() -> String { format!("{:08x}", island().id) }
+
+impl Atlas {
+    /// What the app should do now. Ask after every key.
+    pub fn order(&mut self) -> Option<Order> { self.order.take() }
+
+    /// Which maps there are. `None`: storage can't say.
+    pub fn shelf(&mut self, maps: Option<Vec<Kept>>) {
+        self.shelf_silent = maps.is_none();
+        self.maps = maps.unwrap_or_default();
+        if let Page::Maps { sel } = &mut self.open {
+            *sel = (*sel).min(self.maps.len() + 1);
+        }
+    }
+
+    /// News from the line. True if it can be seen.
+    pub fn line_news(&mut self, line: Line) -> bool {
+        if self.far == line {
+            return false;
+        }
+        self.far = line;
+        matches!(self.open, Page::Getting)
+    }
+
+    /// Is this another map than the island?
+    pub fn is_other(id: &str) -> bool { !id.is_empty() && id != island_id() }
+
+    /// Said once, at the foot of the page.
+    pub fn tell(&mut self, word: &str) { self.word = word.into(); }
+
+    /// This map is about to go: back to the island if it is the one that is open.
+    pub fn leave_map(&mut self, id: &str) {
+        if self.map_id() == id {
+            let page = core::mem::replace(&mut self.open, Page::Map);
+            self.open_map(None);
+            self.open = page;
+        }
+        if self.last == id {
+            self.last = island_id();
+        }
+    }
+
+    /// Before a map is opened because someone chose it.
+    fn choose_map(&mut self, id: Option<String>) {
+        self.last = id.clone().unwrap_or_else(island_id);
+        self.order = Some(Order::Open(id));
+    }
+
+    pub(crate) fn open_maps(&mut self) {
+        self.order = Some(Order::List);
+        self.open = Page::Maps { sel: 0 };
+    }
+
+    pub(crate) fn on_maps(&mut self, key: Key, mut sel: usize) {
+        let last = self.maps.len() + 1;
+        match key {
+            Key::Up => sel = sel.saturating_sub(1),
+            Key::Down => sel = (sel + 1).min(last),
+            Key::Backspace => return,
+            Key::Enter if sel == 0 => return self.choose_map(None),
+            Key::Enter if sel == last => return self.open_form(),
+            Key::Enter => {
+                if self.maps[sel - 1].whole {
+                    let id = self.maps[sel - 1].card.id.clone();
+                    return self.choose_map(Some(id));
+                }
+                self.word = "This one isn't all here. Offer the same map on your computer, and only the rest comes over.".into();
+                return self.open_form();
+            }
+            Key::Char('d' | 'D') if (1..last).contains(&sel) => {
+                self.open = Page::Remove { sel };
+                return;
+            }
+            Key::Char('d' | 'D') if sel == 0 => self.word = "The island belongs to the app and stays".into(),
+            _ => {}
+        }
+        self.open = Page::Maps { sel };
+    }
+
+    pub(crate) fn on_remove(&mut self, key: Key, sel: usize) {
+        match key {
+            Key::Enter => {
+                let id = self.maps.get(sel - 1).map(|k| k.card.id.clone());
+                self.order = id.map(Order::Remove);
+                self.open = Page::Maps { sel: sel - 1 };
+            }
+            Key::Backspace => self.open = Page::Maps { sel },
+            _ => self.open = Page::Remove { sel },
+        }
+    }
+
+    fn open_form(&mut self) {
+        if self.far.busy() {
+            self.open = Page::Getting;
+            return;
+        }
+        if self.form.text[0].is_empty() {
+            self.form.text[0].clone_from(&self.computer);
+        }
+        if self.form.text[3].is_empty() {
+            self.form.text[3] = "1".into();
+        }
+        let at = (0..2).find(|&i| self.form.text[i].is_empty()).unwrap_or(2);
+        self.open = Page::Form { at };
+    }
+
+    pub(crate) fn on_form(&mut self, key: Key, mut at: usize) {
+        let text = &mut self.form.text[at];
+        match key {
+            Key::Up => at = at.saturating_sub(1),
+            Key::Down => at = (at + 1).min(FIELDS.len() - 1),
+            Key::Backspace if !text.is_empty() => drop(text.pop()),
+            Key::Backspace => return self.open_maps(),
+            Key::Char(c) if text.chars().count() < FIELDS[at].1 && !c.is_control() => {
+                // The code comes in fours: put the gaps in.
+                if at == 1 {
+                    if !c.is_ascii_alphanumeric() {
+                        self.open = Page::Form { at };
+                        return;
+                    }
+                    if text.len() % 5 == 4 {
+                        text.push(' ');
+                    }
+                    text.push(c.to_ascii_uppercase());
+                } else {
+                    text.push(c);
+                }
+            }
+            Key::Enter => {
+                let [address, code, place, miles] = &self.form.text;
+                let quarter_miles = quarters(miles.trim());
+                let missing = if address.trim().is_empty() {
+                    Some((0, "Your computer's address is missing. atlas-send shows it."))
+                } else if code.len() < FIELDS[1].1 {
+                    Some((1, "The code has 16 signs. atlas-send shows it."))
+                } else if !place.trim().is_empty() && !is_place(place) {
+                    Some((2, "A zip code has five digits. A place can also be like 41.82,-71.41"))
+                } else if quarter_miles.is_none() {
+                    Some((3, "Miles go from 0.25 to 10, in quarters: 0.5, 1, 2.25"))
+                } else {
+                    None
+                };
+                if let Some((field, why)) = missing {
+                    at = field;
+                    self.word = why.into();
+                } else {
+                    let wish = Wish { address: address.trim().into(), code: code.clone(), place: place.trim().into(), quarter_miles: quarter_miles.unwrap_or(4) };
+                    self.computer.clone_from(&wish.address);
+                    self.order = Some(Order::Get(wish));
+                    self.far = Line::Calling;
+                    self.open = Page::Getting;
+                    return;
+                }
+            }
+            _ => {}
+        }
+        self.open = Page::Form { at };
+    }
+
+    pub(crate) fn on_getting(&mut self, key: Key) {
+        self.open = Page::Getting;
+        match (key, &self.far) {
+            (Key::Enter, Line::Done(id, _)) => {
+                let id = id.clone();
+                self.far = Line::Idle;
+                self.open = Page::Map;
+                self.choose_map(Some(id));
+            }
+            (Key::Backspace, far) => {
+                if far.busy() {
+                    self.order = Some(Order::Stop);
+                    self.word = "Stopped. What came so far is kept.".into();
+                    self.far = Line::Idle;
+                    self.open = Page::Form { at: 2 };
+                } else if matches!(far, Line::Done(..)) {
+                    self.far = Line::Idle;
+                    self.open_maps();
+                } else {
+                    self.open = Page::Form { at: 2 };
+                }
+            }
+            // Again, just as before.
+            (Key::Enter, Line::Failed(_) | Line::Idle) => self.on_form(Key::Enter, 2),
+            _ => {}
+        }
+    }
+
+    // What it looks like.
+
+    pub(crate) fn paint_maps(&mut self, sel: usize) {
+        head(&mut self.page, "Maps");
+        let open = self.map_id();
+        let own = island();
+        let n = self.maps.len() + 2;
+        let c = &mut self.page;
+        let rows = ((c.h - 36 - 40) / TALL) as usize;
+        let from = first(sel, n, rows);
+        for i in from..n.min(from + rows) {
+            let y = 36 + (i - from) as i32 * TALL;
+            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            let (title, line, is_open) = if i == 0 {
+                (own.title.clone(), "Invented. It comes with the app.".to_string(), open == island_id())
+            } else if i == n - 1 {
+                ("Get a map from your computer".into(), "Any place, from the program atlas-send".into(), false)
+            } else {
+                let k = &self.maps[i - 1];
+                let line = if k.whole {
+                    [say::size(k.card.size), say::date(k.card.made)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+                } else if k.card.size > 0 {
+                    format!("Not all here: {} of {} parts", k.have, k.card.pieces())
+                } else {
+                    "Parts that belong to nothing".into()
+                };
+                (k.card.title.clone(), line, k.card.id == open)
+            };
+            let mark = if is_open { "open" } else { "" };
+            BOLD.text_right(c, c.w - EDGE, y + 5, mark);
+            TITLE.text(c, EDGE + 6, y + 3, &TITLE.fit(&title, c.w - 2 * EDGE - 20 - BOLD.width(mark)));
+            PLAIN_TEXT.text(c, EDGE + 6, y + 20, &PLAIN_TEXT.fit(&line, c.w - 2 * EDGE - 12));
+        }
+        more(c, from, rows, n, 36, 36 + rows as i32 * TALL);
+        if self.shelf_silent {
+            PLAIN_TEXT.text(c, EDGE, c.h - 32, "Storage can't be read right now. Come back in a moment.");
+        }
+        if (1..n - 1).contains(&sel) { foot(c, &["Enter open", "D delete", "Backspace the map"]) } else { foot(c, &["Enter open", "Backspace the map"]) }
+        self.say_word();
+    }
+
+    pub(crate) fn paint_remove(&mut self, sel: usize) {
+        head(&mut self.page, "Delete this map?");
+        let Some(k) = self.maps.get(sel - 1) else { return };
+        let pins = self.pins.iter().filter(|p| p.map == k.card.id).count();
+        let c = &mut self.page;
+        let room = c.w - 2 * EDGE;
+        let y = TITLE.wrap(c, EDGE, 48, room, 3, &k.card.title);
+        let y = PLAIN_TEXT.wrap(c, EDGE, y + 4, room, 2, &say::size(k.card.size));
+        let more = match pins {
+            0 => String::new(),
+            1 => " Your pin on it is kept, for when the same map comes back.".into(),
+            n => format!(" Your {n} pins on it are kept, for when the same map comes back."),
+        };
+        PLAIN_TEXT.wrap(c, EDGE, y + 12, room, 5, &format!("It goes from this Precursor. To have it again you need your computer.{more}"));
+        foot(c, &["Enter delete it", "Backspace keep it"]);
+    }
+
+    pub(crate) fn paint_form(&mut self, at: usize) {
+        head(&mut self.page, "Get a map");
+        let c = &mut self.page;
+        let room = c.w - 2 * EDGE;
+        let mut y = PLAIN_TEXT.wrap(c, EDGE, 40, room, 3, "Start atlas-send --lan on a computer on the same network. It shows an address and a code.") + 6;
+        for (i, (name, _)) in FIELDS.iter().enumerate() {
+            let text = &self.form.text[i];
+            BOLD.text(c, EDGE, y, if i == 2 { "Zip code, if the computer should make a map" } else if i == 3 { "Miles each way, 0.25 to 10" } else { name });
+            y += 16;
+            if i == at {
+                field(c, y, text);
+            } else {
+                c.frame(Rect::new(EDGE - 4, y, c.w - 1 - EDGE + 4, y + 36), true);
+                let (style, down) = if HUGE.width(text) > room - 16 { (TITLE, 10) } else { (HUGE, 1) };
+                style.text(c, EDGE + 4, y + down, &style.fit(text, room - 16));
+            }
+            y += 46;
+        }
+        PLAIN_TEXT.wrap(c, EDGE, y, room, 4, "Without a zip code you get the map your computer offers. With one, the computer asks zippopotam.us and OpenStreetMap for that place, so they learn it.");
+        foot(c, &["Down next line", "Enter get it", "Backspace back"]);
+        self.say_word();
+    }
+
+    pub(crate) fn paint_getting(&mut self) {
+        head(&mut self.page, "Get a map");
+        let c = &mut self.page;
+        let room = c.w - 2 * EDGE;
+        let bar = |c: &mut Canvas, y: i32, done: u32, of: u32| {
+            let r = Rect::new(EDGE, y, c.w - 1 - EDGE, y + 20);
+            c.frame(r, true);
+            let long = (r.x1 - r.x0 - 4) as u64 * done.min(of) as u64 / of.max(1) as u64;
+            if long > 0 {
+                c.fill(Rect::new(r.x0 + 2, y + 2, r.x0 + 2 + long as i32, y + 18), true);
+            }
+        };
+        let far = self.far.clone();
+        match &far {
+            Line::Idle | Line::Calling => {
+                TITLE.wrap(c, EDGE, 60, room, 2, "Calling your computer");
+            }
+            Line::Working(what) => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 2, "Your computer is making the map");
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 4, what);
+            }
+            Line::Getting { done, of } => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 2, "The map is coming over");
+                bar(c, y + 10, *done, *of);
+                PLAIN_TEXT.text(c, EDGE, y + 38, &format!("{} of {}", say::size(*done), say::size(*of)));
+            }
+            Line::Checking { done, of } => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 2, "Checking that all of it is right");
+                bar(c, y + 10, *done, *of);
+            }
+            Line::Done(_, title) => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 3, title);
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 3, "It is on this Precursor now, and needs no network any more.");
+            }
+            Line::Failed(why) => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 2, "That didn't work");
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 6, why);
+            }
+        }
+        match far {
+            Line::Done(..) => foot(c, &["Enter open it", "Backspace all maps"]),
+            Line::Failed(_) | Line::Idle => foot(c, &["Enter try again", "Backspace change something"]),
+            _ => foot(c, &["Backspace stop"]),
+        }
+    }
+}
+
+/// Five digits, or a latitude and a longitude.
+fn is_place(s: &str) -> bool {
+    let s = s.trim();
+    let number = |n: &str| {
+        let n = n.trim().trim_start_matches('-');
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') && n.matches('.').count() <= 1 && n != "."
+    };
+    s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit()) || s.split_once(',').is_some_and(|(a, b)| number(a) && number(b))
+}
+
+#[test]
+fn miles_and_places() {
+    for (t, q) in [("1", Some(4)), ("0.25", Some(1)), (".5", Some(2)), ("10", Some(40)), ("2.75", Some(11)), ("0", None), ("11", None), ("1.3", None), ("", None), ("-1", None), ("99999999999", None)] {
+        assert_eq!(quarters(t), q, "{t}");
+    }
+    assert!(is_place("02903") && is_place("41.82, -71.41") && !is_place("0290") && !is_place("a,b") && !is_place("1.2.3,4"));
+}

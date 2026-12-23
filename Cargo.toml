@@ -1,6 +1,6 @@
 [package]
 name = "atlas"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Atlas for Precursor"
 license = "Apache-2.0"
@@ -16,6 +16,11 @@ xous-names = { package = "xous-api-names", version = "0.9.72" }
 gam = { path = "../../services/gam" }
 precursor-appkit = { path = "../../libs/precursor-appkit" }
 atlas-core = { path = "core" }
+
+# Not in a web page: storage read in pieces, and the call to a computer.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+pddb = { path = "../../services/pddb" }
+atlas-link = { path = "link" }
 
 [features]
 default = []

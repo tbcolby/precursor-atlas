@@ -480,7 +480,7 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
 }
 
 /// A square around a place, in degrees.
-fn square(c: Cut) -> Result<Bounds, String> {
+pub fn square(c: Cut) -> Result<Bounds, String> {
     if !c.lat.is_finite() || !c.lon.is_finite() || c.lat.abs() > 85.0 || c.lon.abs() > 180.0 {
         return Err("a place is a latitude from -85 to 85 and a longitude from -180 to 180, like 51.5,-0.12".into());
     }

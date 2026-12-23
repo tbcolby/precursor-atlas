@@ -12,10 +12,12 @@ use crate::draw::Artist;
 use crate::format::{each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
 use crate::map::Map;
+use crate::maps::{Form, Line, Order};
 use crate::route::{self, Edge, Route};
 use crate::saved::{clip, mode, Journey, Left, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_LEFT, MOST_PINS, VERSION};
 use crate::say;
 use crate::search::{self, Found};
+use crate::shelf::Kept;
 use crate::view::View;
 
 /// The island that comes with the app, so that it works when first opened.
@@ -72,13 +74,14 @@ pub(crate) enum Item {
     Pins,
     Measure,
     Whole,
+    Maps,
     Units,
     Help,
     About,
     Leave,
 }
 
-pub(crate) const MENU: [Item; 10] = [Item::Find, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Units, Item::Help, Item::About, Item::Leave];
+pub(crate) const MENU: [Item; 11] = [Item::Find, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Units, Item::Help, Item::About, Item::Leave];
 
 /// Ways to say where one starts.
 pub(crate) const STARTS: [&str; 3] = ["Two streets that cross", "Find a name", "Point to it on the map"];
@@ -99,6 +102,14 @@ pub(crate) enum Page {
     Pins { sel: usize },
     Note { pin: usize, text: String, new: bool },
     Measure,
+    /// The maps there are. Which one is chosen: the island, then the others, then getting one.
+    Maps { sel: usize },
+    /// "Delete it?"
+    Remove { sel: usize },
+    /// Address, code, zip code, miles.
+    Form { at: usize },
+    /// A map on its way.
+    Getting,
     Help { page: usize },
     About,
 }
@@ -138,6 +149,15 @@ pub struct Atlas {
     pub(crate) here: Option<P>,
     pub(crate) pins: Vec<Pin>,
     elsewhere: Vec<Left>,
+    pub(crate) maps: Vec<Kept>,
+    /// Storage couldn't say which maps there are.
+    pub(crate) shelf_silent: bool,
+    pub(crate) order: Option<Order>,
+    pub(crate) far: Line,
+    pub(crate) form: Form,
+    /// The map chosen last, open or not, and the computer called last.
+    pub(crate) last: String,
+    pub(crate) computer: String,
     pub(crate) trip: Option<Trip>,
     pub(crate) typed: String,
     pub(crate) found: Found,
@@ -155,7 +175,7 @@ impl Atlas {
     /// With the island that comes with it, or the map given.
     pub fn new(w: i32, h: i32, map: Option<Map>) -> Self {
         let map = map.unwrap_or_else(orlock);
-        let (centre, shift) = (map.header.start, map.header.shift);
+        let (centre, shift, last) = (map.header.start, map.header.shift, format!("{:08x}", map.header.id));
         Self {
             map,
             artist: Artist::new(w, h),
@@ -176,6 +196,13 @@ impl Atlas {
             here: None,
             pins: Vec::new(),
             elsewhere: Vec::new(),
+            maps: Vec::new(),
+            shelf_silent: false,
+            order: None,
+            far: Line::Idle,
+            form: Form::default(),
+            last,
+            computer: String::new(),
             trip: None,
             typed: String::new(),
             found: Found::default(),
@@ -203,7 +230,7 @@ impl Atlas {
 
     pub fn trouble(&mut self, text: &str) { self.trouble = text.into(); }
 
-    fn map_id(&self) -> String { format!("{:08x}", self.map.header.id) }
+    pub(crate) fn map_id(&self) -> String { format!("{:08x}", self.map.header.id) }
 
     pub(crate) fn view(&self) -> View { View { centre: self.centre, shift: self.shift, w: self.page.w, h: self.page.h - STRIP } }
 
@@ -228,6 +255,8 @@ impl Atlas {
             journey: self.trip.as_ref().map(|t| t.journey.clone()),
             pins: self.pins.clone(),
             elsewhere: self.elsewhere.clone(),
+            last: self.last.clone(),
+            computer: self.computer.clone(),
             greeted: self.greeted,
         }
     }
@@ -242,6 +271,8 @@ impl Atlas {
         self.pins = s.pins;
         self.version += 1;
         self.elsewhere = s.elsewhere;
+        self.last = [s.last, s.map.clone(), core::mem::take(&mut self.last)].into_iter().find(|l| !l.is_empty()).unwrap_or_default();
+        self.computer = s.computer;
         // The rest means something only on the map it was made with.
         self.put_away(Left { map: s.map, centre: s.centre, shift: s.shift, here: s.here, journey: s.journey });
         self.take_out();
@@ -309,13 +340,13 @@ impl Atlas {
         }
         let page = core::mem::replace(&mut self.open, Page::Map);
         // From anywhere but where letters are written.
-        let writing = matches!(page, Page::Find { .. } | Page::Note { .. });
+        let writing = matches!(page, Page::Find { .. } | Page::Note { .. } | Page::Form { .. });
         match key {
             Key::F(1) if !writing => {
                 self.open = if matches!(page, Page::Menu { .. }) { Page::Map } else { Page::Menu { sel: 0 } };
                 return Action::Stay;
             }
-            Key::F(2) if !matches!(page, Page::Note { .. }) => {
+            Key::F(2) if !matches!(page, Page::Note { .. } | Page::Form { .. }) => {
                 if !matches!(page, Page::Find { .. }) {
                     self.aim = Aim::Look;
                 }
@@ -345,6 +376,10 @@ impl Atlas {
             Page::Pins { sel } => self.on_pins(key, sel),
             Page::Note { pin, text, new } => self.on_note(key, pin, text, new),
             Page::Measure => self.on_measure(key),
+            Page::Maps { sel } => self.on_maps(key, sel),
+            Page::Remove { sel } => self.on_remove(key, sel),
+            Page::Form { at } => self.on_form(key, at),
+            Page::Getting => self.on_getting(key),
             Page::Help { page } => match key {
                 Key::Down | Key::Right | Key::Enter if page + 1 < crate::pages::HELP.len() => self.open = Page::Help { page: page + 1 },
                 Key::Up | Key::Left => self.open = Page::Help { page: page.saturating_sub(1) },
@@ -988,6 +1023,7 @@ impl Atlas {
                         let h = &self.map.header;
                         self.jump((h.min.0 / 2 + h.max.0 / 2, h.min.1 / 2 + h.max.1 / 2), self.widest());
                     }
+                    Item::Maps => self.open_maps(),
                     Item::Units => {
                         self.miles = !self.miles;
                         self.open = Page::Menu { sel };

@@ -23,6 +23,11 @@ pub struct Cut {
     pub km: f64,
 }
 
+impl Cut {
+    /// West, south, east and north of it, in degrees.
+    pub fn square(&self) -> Result<feed::Bounds, String> { osm::square(*self) }
+}
+
 /// What is on a map that was made.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Summary {

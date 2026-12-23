@@ -1,0 +1,19 @@
+[package]
+name = "atlas-send"
+version = "0.3.0"
+edition = "2021"
+description = "Hands a map to Atlas on a Precursor over the local network, and can make one of any zip code"
+license = "Apache-2.0"
+
+[dependencies]
+atlas-bake = { path = "../bake" }
+atlas-core = { path = "../core" }
+atlas-link = { path = "../link" }
+getrandom = "0.2"
+serde_json = "1.0"
+
+[[bin]]
+name = "atlas-send"
+path = "src/main.rs"
+
+[workspace]

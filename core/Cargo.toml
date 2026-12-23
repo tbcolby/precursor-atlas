@@ -1,6 +1,6 @@
 [package]
 name = "atlas-core"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Pure logic for Atlas: no Xous dependencies, unit-tested on the host"
 license = "Apache-2.0"
@@ -12,6 +12,7 @@ license = "Apache-2.0"
 precursor-appkit-core = { git = "https://github.com/tbcolby/xous-dev-toolkit" }
 # serde and serde_json are already here; do not add them again.
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 serde_json = "1.0"

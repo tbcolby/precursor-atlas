@@ -93,6 +93,30 @@ pub fn turn(t: Turn, road: Road, name: &str) -> (String, String) {
     (what, onto)
 }
 
+/// Bytes, as people say them.
+pub fn size(bytes: u32) -> String {
+    match bytes {
+        0..=999_499 => format!("{} KB", bytes.div_ceil(1000)),
+        b => format!("{}.{} MB", (b + 50_000) / 1_000_000, (b + 50_000) / 100_000 % 10),
+    }
+}
+
+/// The day, of seconds since 1970. Nothing if they aren't known.
+pub fn date(seconds: u64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    if seconds == 0 || seconds >> 38 > 0 {
+        return String::new();
+    }
+    // Years that begin in March, so that the odd day comes last.
+    let days = seconds / 86_400 + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let left = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * left + 2) / 153;
+    let (d, m) = (left - (153 * month + 2) / 5 + 1, (month + 2) % 12);
+    format!("{d} {} {}", MONTHS[m as usize], era * 400 + year + (m < 2) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +129,13 @@ mod tests {
         assert_eq!([mi(914), mi(3_000), mi(16_093), mi(160_930)], ["99 yd", "330 yd", "1.0 mi", "10 mi"]);
         assert_eq!([time(10), time(600 * 59), time(600 * 61)], ["1 min", "59 min", "1 h 01 min"]);
         assert_eq!([area(400, false), area(12_000, false), area(12_300_000, false), area(4_047, true)], ["400 square m", "1.2 hectares", "12.3 square km", "1.0 acres"]);
+    }
+
+    #[test]
+    fn sizes_and_days() {
+        assert_eq!([size(334_000), size(1), size(999_499), size(999_501), size(5_849_000), size(5_850_000)], ["334 KB", "1 KB", "1000 KB", "1.0 MB", "5.8 MB", "5.9 MB"]);
+        assert_eq!([date(1), date(951_782_400), date(951_868_800), date(1_798_022_400), date(1_798_761_599), date(1_798_761_600), date(4_107_542_400)], ["1 Jan 1970", "29 Feb 2000", "1 Mar 2000", "23 Dec 2026", "31 Dec 2026", "1 Jan 2027", "1 Mar 2100"]);
+        assert_eq!([date(0), date(u64::MAX)], ["", ""]);
     }
 
     #[test]

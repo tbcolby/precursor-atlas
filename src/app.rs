@@ -3,12 +3,22 @@
 
 use atlas_core::atlas::{Action, Atlas};
 use atlas_core::map::Map;
+use atlas_core::maps::{Line, Order};
 use atlas_core::saved::{LoadError, Saved};
+use atlas_core::shelf::{self, Card, Pieces, Shelf, PIECE};
 use gam::menu::Point;
 use precursor_appkit::keys::Key;
 use precursor_appkit::pump::Pump;
 use precursor_appkit::screen::Screen;
 use precursor_appkit::store::Store;
+
+#[cfg(not(target_family = "wasm"))]
+use crate::disk::Disk;
+#[cfg(not(target_family = "wasm"))]
+use crate::far::Far;
+/// A web page keeps maps only while it is open.
+#[cfg(target_family = "wasm")]
+use atlas_core::shelf::Loose as Disk;
 
 /// PDDB dictionary and key.
 pub const DICT: &str = "atlas";
@@ -30,6 +40,10 @@ pub struct App {
     pump: Option<Pump>,
     /// A key came since the last tick.
     busy: bool,
+    disk: Disk,
+    /// The call to a computer.
+    #[cfg(not(target_family = "wasm"))]
+    far: Option<Far>,
 }
 
 impl App {
@@ -39,7 +53,18 @@ impl App {
         let size = screen.size();
         let atlas = Atlas::new(size.x as i32, size.y as i32, None);
         let last_saved = atlas.to_saved();
-        let mut app = Self { screen, store, atlas, last_saved, read_only: false, pump: None, busy: false };
+        let mut app = Self {
+            screen,
+            store,
+            atlas,
+            last_saved,
+            read_only: false,
+            pump: None,
+            busy: false,
+            disk: Disk::default(),
+            #[cfg(not(target_family = "wasm"))]
+            far: None,
+        };
         app.reload();
         app.draw();
         app
@@ -51,10 +76,24 @@ impl App {
     /// that nothing of a locked one stays on the screen.
     pub fn reload(&mut self) {
         let size = self.screen.size();
-        self.atlas = Atlas::new(size.x as i32, size.y as i32, None);
+        let new = |map| Atlas::new(size.x as i32, size.y as i32, map);
+        // A map on its way was going into a set of compartments that has changed.
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = &mut self.far {
+            f.stop();
+        }
+        self.atlas = new(None);
         self.read_only = false;
         match self.store.load::<Saved>(KEY) {
             Ok(Some(saved)) => {
+                // The map that was open last, if it is here now.
+                let wanted = Some(if saved.last.is_empty() { &saved.map } else { &saved.last }).filter(|id| !id.is_empty() && Atlas::is_other(id));
+                let map = wanted.map(|id| self.stored(id));
+                if let Some(Ok(map)) = map {
+                    self.atlas = new(Some(map));
+                } else if map.is_some() {
+                    self.atlas.trouble("The map you had open isn't here now. This is the island.");
+                }
                 if let Err(LoadError::NewerVersion(v)) = self.atlas.load(saved) {
                     log::warn!("saved state version {} is newer than this app", v);
                     self.read_only = true;
@@ -77,14 +116,76 @@ impl App {
         self.last_saved = self.atlas.to_saved();
     }
 
-    /// Open a finished map file held in memory. If it is no good the one that is
-    /// open stays, and the answer says why.
+    fn stored(&self, id: &str) -> Result<Map, &'static str> {
+        let pieces = Pieces::open(self.disk.clone(), id).ok_or("That map isn't all here. Is its compartment open?")?;
+        Map::open(Box::new(pieces))
+    }
+
+    /// Open a finished map file held in memory, and put it with the others. If it is
+    /// no good the one that is open stays, and the answer says why.
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))] // a page in a browser has files, this device hasn't
     pub fn open_map(&mut self, bytes: Vec<u8>) -> Result<(), &'static str> {
-        let map = Map::whole(bytes)?;
+        let map = Map::whole(bytes.clone())?;
+        let h = &map.header;
+        let hashes = vec!["0".repeat(64); h.length.div_ceil(PIECE) as usize];
+        let title = h.title.chars().filter(|c| !c.is_control()).take(60).collect();
+        let card = Card { version: 1, id: format!("{:08x}", h.id), title, size: h.length, made: 0, hashes };
+        let disk = &mut self.disk;
+        let kept = shelf::start(disk, &card)
+            && bytes[..h.length as usize].chunks(PIECE as usize).enumerate().all(|(n, p)| disk.begin(&shelf::piece(&card.id, n as u32), p.len() as u32) && disk.add(p))
+            && shelf::finish(disk, &card);
         self.atlas.open_map(Some(map));
+        if !kept {
+            self.atlas.trouble("There was no room to keep this map. It is open until you leave it.");
+        }
         self.draw();
         Ok(())
     }
+
+    /// What a key asked for that isn't drawing.
+    fn follow(&mut self, order: Order) {
+        match order {
+            Order::List => {
+                let maps = shelf::list(&mut self.disk);
+                self.atlas.shelf(maps);
+            }
+            Order::Open(None) => self.atlas.open_map(None),
+            Order::Open(Some(id)) => match self.stored(&id) {
+                Ok(map) => self.atlas.open_map(Some(map)),
+                Err(why) => self.atlas.tell(why),
+            },
+            Order::Remove(id) => {
+                // Not from under the reader's feet.
+                self.atlas.leave_map(&id);
+                if !shelf::remove(&mut self.disk, &id) {
+                    self.atlas.tell("That didn't work. Try it once more.");
+                }
+                self.follow(Order::List);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Order::Get(wish) => match &mut self.far {
+                Some(f) => f.call(wish),
+                None => drop(self.atlas.line_news(Line::Failed("This Precursor can't make calls now. Leave Atlas and open it again.".into()))),
+            },
+            #[cfg(not(target_family = "wasm"))]
+            Order::Stop => {
+                if let Some(f) = &mut self.far {
+                    f.stop();
+                }
+            }
+            #[cfg(target_family = "wasm")]
+            Order::Get(_) => drop(self.atlas.line_news(Line::Failed("A web page can't call your computer. On a Precursor it does. Here, bring a map with the button beside the screen.".into()))),
+            #[cfg(target_family = "wasm")]
+            Order::Stop => {}
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn attach_far(&mut self, far: Far) { self.far = Some(far); }
+
+    /// Something happened on the line. True if there is something to draw.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn far_news(&mut self) -> bool { self.far.as_ref().and_then(Far::news).is_some_and(|l: Line| self.atlas.line_news(l)) }
 
     pub fn attach_pump(&mut self, pump: Pump) { self.pump = Some(pump); }
 
@@ -124,7 +225,11 @@ impl App {
         if let Some(p) = &self.pump {
             p.run();
         }
-        self.atlas.on_key(key)
+        let action = self.atlas.on_key(key);
+        if let Some(order) = self.atlas.order() {
+            self.follow(order);
+        }
+        action
     }
 
     /// Something else has been on the screen: paint all of it.

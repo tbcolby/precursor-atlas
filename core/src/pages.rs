@@ -14,12 +14,12 @@ use crate::search::name_of;
 use crate::signs;
 use crate::view::View;
 
-const EDGE: i32 = 12;
+pub(crate) const EDGE: i32 = 12;
 /// Height of a row in a list, of one line and of two.
 const ROW: i32 = 26;
-const TALL: i32 = 38;
+pub(crate) const TALL: i32 = 38;
 
-pub(crate) const HELP: [(&str, &[(&str, &str)]); 3] = [
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 4] = [
     ("On the map", &[
         ("Arrows", "move the map"),
         ("+ and -", "nearer and further"),
@@ -47,6 +47,13 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 3] = [
         ("M", "on foot, by bike or by car"),
         ("X", "the way back"),
         ("", "The map can't tell where you are. It knows only what you say."),
+    ]),
+    ("Other maps", &[
+        ("F1, Maps", "the maps you have. Enter opens one."),
+        ("D", "deletes a map, after asking"),
+        ("Get a map", "from your computer, on the same network. There, start atlas-send --lan. It shows an address and a code to type here."),
+        ("Zip code", "type one and some miles, and your computer looks up the place, fetches its streets and sends the map."),
+        ("", "If the line breaks, nothing is lost: get the same map again and it goes on. A map that is here needs no network."),
     ]),
 ];
 
@@ -143,15 +150,26 @@ impl Atlas {
         };
         if !self.greeted {
             self.greet();
-        } else if !self.word.is_empty() || !self.trouble.is_empty() {
-            let word = if self.word.is_empty() { &self.trouble } else { &self.word };
-            let lines = BOLD.lines(word, view.w - 48, 3);
-            let high = lines.len() as i32 * 14 + 10;
-            let r = Rect::new(12, top - high - 8, view.w - 13, top - 8);
-            boxed(&mut self.page, r);
-            for (i, l) in lines.iter().enumerate() {
-                BOLD.text_centre(&mut self.page, view.w / 2, r.y0 + 6 + i as i32 * 14, l);
-            }
+        } else {
+            self.say_word_above(top);
+        }
+    }
+
+    /// On pages without a panel: over the last line.
+    pub(crate) fn say_word(&mut self) { self.say_word_above(self.page.h - 20); }
+
+    fn say_word_above(&mut self, top: i32) {
+        let word = if self.word.is_empty() { &self.trouble } else { &self.word };
+        if word.is_empty() {
+            return;
+        }
+        let w = self.page.w;
+        let lines = BOLD.lines(word, w - 48, 3);
+        let high = lines.len() as i32 * 14 + 10;
+        let r = Rect::new(12, top - high - 8, w - 13, top - 8);
+        boxed(&mut self.page, r);
+        for (i, l) in lines.iter().enumerate() {
+            BOLD.text_centre(&mut self.page, w / 2, r.y0 + 6 + i as i32 * 14, l);
         }
     }
 
@@ -378,6 +396,7 @@ impl Atlas {
                         Item::Pins => ("Pins", ""),
                         Item::Measure => ("Measure", ""),
                         Item::Whole => ("See the whole map", ""),
+                        Item::Maps => ("Maps: open another, or get one", ""),
                         Item::Units if miles => ("Distances in kilometres", ""),
                         Item::Units => ("Distances in miles", ""),
                         Item::Help => ("Keys", ""),
@@ -385,10 +404,10 @@ impl Atlas {
                         Item::Leave => ("Leave", "F4"),
                     };
                     let c = &mut self.page;
-                    let y = 40 + i as i32 * 34;
-                    chosen(c, Rect::new(4, y, c.w - 5, y + 30), i == *sel);
-                    TITLE.text(c, EDGE + 14, y + 8, text);
-                    PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 11, key);
+                    let y = 38 + i as i32 * 32;
+                    chosen(c, Rect::new(4, y, c.w - 5, y + 28), i == *sel);
+                    TITLE.text(c, EDGE + 14, y + 7, text);
+                    PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 10, key);
                 }
                 foot(&mut self.page, &["Enter open", "Backspace the map"]);
             }
@@ -416,6 +435,10 @@ impl Atlas {
                 more(c, from, rows, list.len(), 36, 36 + rows as i32 * ROW);
                 foot(c, &["Enter this one", "a letter jumps", "Backspace other street"]);
             }
+            Page::Maps { sel } => self.paint_maps(*sel),
+            Page::Remove { sel } => self.paint_remove(*sel),
+            Page::Form { at } => self.paint_form(*at),
+            Page::Getting => self.paint_getting(),
             Page::Turns { sel } => self.paint_turns(*sel),
             Page::Pins { sel } => self.paint_pins(*sel),
             Page::Help { page } => {
@@ -575,14 +598,14 @@ impl Atlas {
 
 // Pieces of a page.
 
-fn head(c: &mut Canvas, title: &str) {
+pub(crate) fn head(c: &mut Canvas, title: &str) {
     WIDE.text(c, EDGE, 6, &WIDE.fit(title, c.w - 2 * EDGE));
     c.fill(Rect::new(0, 27, c.w - 1, 28), true);
     c.fill(Rect::new(0, 31, c.w - 1, 31), true);
 }
 
 /// Keys and what they do, spread over the last line.
-fn foot(c: &mut Canvas, keys: &[&str]) {
+pub(crate) fn foot(c: &mut Canvas, keys: &[&str]) {
     let y = c.h - 14;
     let total: i32 = keys.iter().map(|k| PLAIN_TEXT.width(k)).sum();
     let gap = if keys.len() > 1 { ((c.w - 2 * EDGE - total) / (keys.len() as i32 - 1)).min(28) } else { 0 };
@@ -592,7 +615,7 @@ fn foot(c: &mut Canvas, keys: &[&str]) {
     }
 }
 
-fn chosen(c: &mut Canvas, r: Rect, yes: bool) {
+pub(crate) fn chosen(c: &mut Canvas, r: Rect, yes: bool) {
     if yes {
         c.frame(r, true);
         c.frame(r.grow(-1), true);
@@ -607,7 +630,7 @@ fn boxed(c: &mut Canvas, r: Rect) {
 }
 
 /// Where one writes.
-fn field(c: &mut Canvas, y: i32, text: &str) {
+pub(crate) fn field(c: &mut Canvas, y: i32, text: &str) {
     let r = Rect::new(EDGE - 4, y, c.w - 1 - EDGE + 4, y + 36);
     c.frame(r, true);
     c.frame(r.grow(-1), true);
@@ -623,10 +646,10 @@ fn field(c: &mut Canvas, y: i32, text: &str) {
 }
 
 /// The first row to show so that the chosen one is seen.
-fn first(sel: usize, n: usize, rows: usize) -> usize { sel.saturating_sub(rows / 2).min(n.saturating_sub(rows)) }
+pub(crate) fn first(sel: usize, n: usize, rows: usize) -> usize { sel.saturating_sub(rows / 2).min(n.saturating_sub(rows)) }
 
 /// Which part of a list is seen.
-fn more(c: &mut Canvas, from: usize, rows: usize, n: usize, top: i32, bottom: i32) {
+pub(crate) fn more(c: &mut Canvas, from: usize, rows: usize, n: usize, top: i32, bottom: i32) {
     if n > rows {
         let high = bottom - top - 4;
         let (a, b) = (from as i32 * high / n as i32, (from + rows).min(n) as i32 * high / n as i32);

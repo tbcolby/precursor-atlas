@@ -1,8 +1,8 @@
 # Atlas
 
-An offline map for [Precursor](https://precursor.dev) on the Xous OS, drawn like an engraving. Look around, find a name from its first letters, get a way there on foot, by bike or by car, and be told each turn. It works without a network, and nobody learns where you looked.
+An offline map for [Precursor](https://precursor.dev) on the Xous OS, drawn like an engraving. Look around, find a name from its first letters, get a way there on foot, by bike or by car, and be told each turn. Once a map is on it, it works without a network, and nobody learns where you looked.
 
-Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd core && cargo test`, `cd bake && cargo test --release`). **It has not been run in the emulator or on a real device.** The island that comes with it is invented. [What's new](CHANGELOG.md).
+Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd core && cargo test`, `cd bake && cargo test --release`, the same in `link` and `send`). **It has not been run in the emulator or on a real device.** The island that comes with it is invented. [What's new](CHANGELOG.md).
 
 ## What it does
 
@@ -12,6 +12,7 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 - **Ways** on foot, by bike or by car. One way streets and forbidden turns are kept to (on foot neither counts).
 - **Walking**: the next turn in large letters, with a picture of the corner as you see it coming. Enter at each corner.
 - **Where am I?** The map can't tell: Precursor has no satellite receiver. You say so, most easily by the names of two streets that cross. Lost on the way? F3, two streets, and the way starts from there.
+- **Your own maps**: type a zip code and some miles, and `atlas-send` on your computer fetches that place, makes the map and sends it over. Change between maps on the page Maps.
 - **Pins** with a note, up to 200. **Measuring**: lengths, and the area inside three points or more. Kilometres or miles.
 
 ## Keys
@@ -32,11 +33,30 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 | Walking | Enter or right | I'm at the corner: next turn |
 | | left | The corner before |
 | | `T`, F3 | Turns, lost |
+| Maps | Enter, `D` | Open, delete |
 | Measuring | Enter, Backspace | Add a point, take it back |
 
 ## Storage
 
 Dictionary `atlas` in the PDDB, key `state`: where you looked, your pins, the way you are on, where you said you are. It is saved a few seconds after the last key, when another app comes to the front, and on leaving. Pins remember which map they are on. A save that is damaged is copied to `state.damaged` before a new one is written. One from a newer version is left alone, and nothing is saved until the app is updated. Your pins are as private as the basis they are in.
+
+Maps are in the dictionary `atlas.maps`, in the basis that was opened last when they came. **The key `state` names the map you had open and keeps your place on every map, and it stays in the basis where it was first written.** To hide that you have a map of some place, open your secret basis before you use Atlas for the first time.
+
+## Getting a map onto the device
+
+On a computer on the same network, with Rust and `curl`:
+
+```bash
+cd send
+cargo run --release -- --zip 02903 --miles 1 --lan    # look up, fetch, make, offer
+cargo run --release -- --at 41.82,-71.41 --lan        # any place, 1 mile each way
+cargo run --release -- town.map --lan                 # a map you made yourself
+cargo run --release -- --lan                          # wait for a zip code typed on the Precursor
+```
+
+It shows an address and a code. On the Precursor: F1, Maps, Get a map from your computer, and type both. With a zip code (or `41.82,-71.41`) and miles in the lines below, the computer makes that map first. Miles go from 0.25 to 10 each way. Past 3 miles, buildings and house numbers are left out.
+
+**Who learns what.** The zip code goes to api.zippopotam.us, and the square around it to overpass-api.de, a server of OpenStreetMap. Both see your network's address. Nothing else is sent, and nothing at all until you ask for a place. With a file you made yourself nobody is asked. Without `--lan` only the same computer can reach the program. The map crosses your network encrypted. How, and how it is stored: [MAPFILE.md](MAPFILE.md).
 
 ## Making a map
 
@@ -49,7 +69,7 @@ cargo run --release --bin bake -- region.osm.pbf town.map "Name of the map" --ar
 
 It keeps a square, `--km` each way from the place. Without `--around` it takes the whole file, up to 600,000 streets and shapes. A map over 20 MB still gets made, but it tells you, and suggests a smaller distance.
 
-It reads roads, water, coast, woods, parks, buildings, rails, places, house numbers, one way streets and forbidden turns. Maps made from it say so on the page "About this map", as its licence asks. [MAPFILE.md](MAPFILE.md) describes the file, and where a large one would live on the device.
+It reads roads, water, coast, woods, parks, buildings, rails, places, house numbers, one way streets and forbidden turns. Maps made from it say so on the page "About this map", as its licence asks. [MAPFILE.md](MAPFILE.md) describes the file.
 
 To try things out:
 
@@ -68,13 +88,15 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - 600 names looked up as written, 535 with a wrong letter.
 - The app takes 285 KB of heap at its worst moment on the big island, while the way across it is worked out included (counted on a 64-bit computer).
 - The same data as `.osm` and `.osm.pbf` gives the same map to the byte; the packed test files are written by a separate program. A part of a map has the same ground under it as the whole, point by point. 13,000 broken files are refused or read, and never stop the program.
+- The program `atlas-send` itself, over a real connection on one computer: a zip code asked for from the other end becomes a map there. A stand-in for `curl` gives the answers, good and bad. Copies broken off at every step, damaged storage, wrong codes and changed bytes.
 - Random keys on every page, damaged maps, storage that stops answering, damaged and future saves.
 
 On a computer a step of the map takes about 15 million instructions and some 4,000 rectangles, from which we guess half a second on the device. That is a guess until someone tries it.
 
 ## Limits
 
-- Only the map inside the app can be opened. The app reads maps piece by piece, so a larger one can live elsewhere, but there's no way yet to bring one onto the device.
+- Storing and fetching maps on the device has been compiled and its parts tested on a computer, but it never ran on Xous. How fast the PDDB writes megabytes, nobody has measured. Zip codes are those of the United States.
+- A page in a browser can't call a computer; there, maps come from the page's own button.
 - Times are guesses from the kind of road. No hills, no traffic, no timetables. On foot and by bike, quiet streets count as a little shorter than busy ones, so the way isn't always the shortest.
 - Turns that are forbidden by way of a whole street, not a corner, are not known. Nor are rules that hold only at certain hours.
 - The search knows letters with European accents. Other scripts can be neither typed nor shown.

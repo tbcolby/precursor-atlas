@@ -69,6 +69,10 @@ pub struct Saved {
     pub pins: Vec<Pin>,
     /// The same four for other maps, the last one left first.
     pub elsewhere: Vec<Left>,
+    /// The map chosen last. Not the same as `map` while its compartment is closed.
+    pub last: String,
+    /// The address of the computer a map came from last.
+    pub computer: String,
     /// The first words have been read.
     pub greeted: bool,
 }

@@ -2,7 +2,9 @@
 
 use atlas_core::atlas::{Action, Atlas, ORLOCK};
 use atlas_core::map::{Map, Source};
+use atlas_core::maps::{Line, Order, Wish};
 use atlas_core::saved::{LoadError, Pin, Saved, MOST_PINS, VERSION};
+use atlas_core::shelf::{Card, Kept, PIECE};
 use precursor_appkit_core::keys::Key;
 
 /// A pretend screen, as large as the one on a Precursor. The app asks for its size.
@@ -66,6 +68,17 @@ fn any_keys_at_all() {
         for n in 0..250 {
             if a.on_key(key(&mut d)) == Action::Leave {
                 a.repaint();
+            }
+            if a.order().is_some() || d.upto(30) == 0 {
+                a.shelf((d.upto(9) > 0).then(|| (0..d.upto(40)).map(|i| kept(&format!("{i:08x}"), "Some name or other of a map that is long", i as u32 % 4)).collect()));
+                let (done, of) = (d.upto(9) as u32, d.upto(9) as u32);
+                a.line_news(match d.upto(5) {
+                    0 => Line::Working("w".repeat(d.upto(300))),
+                    1 => Line::Getting { done, of },
+                    2 => Line::Checking { done: u32::MAX - done, of },
+                    3 => Line::Done("00000001".into(), "A long name of a map ".repeat(d.upto(9))),
+                    _ => Line::Failed("Why not. ".repeat(d.upto(60))),
+                });
             }
             a.draw(|r, dark| {
                 assert!(r.x0 >= 0 && r.y0 >= 0 && r.x1 < WIDE && r.y1 < HIGH && r.x0 <= r.x1 && r.y0 <= r.y1);
@@ -134,7 +147,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -147,6 +160,8 @@ fn old_and_strange_saves() {
     assert_eq!(s.elsewhere.len(), old.matches("elsewhere").count());
     assert_eq!((s.shift, s.miles, s.mode, s.here, s.pins.len()), (4, true, 1, Some((13000, 17000)), 2));
     assert_eq!(s.journey.unwrap().step, 2);
+    // A map that isn't here now, because its compartment is closed, stays the one that was chosen.
+    assert_eq!(s.last, if old.contains("last") { "0badcafe".into() } else { id.clone() });
     // A pin of another map isn't lost.
     assert_eq!(s.pins[1].map, "another");
     }
@@ -256,4 +271,73 @@ fn going_to_another_map_and_back() {
     assert_eq!(b.to_saved().centre, moved.centre);
     b.open_map(None);
     assert_eq!(b.to_saved().centre, before.centre);
+}
+
+fn kept(id: &str, title: &str, have: u32) -> Kept {
+    let card = Card { version: 1, id: id.into(), title: title.into(), size: 2 * PIECE + 5, made: 1_798_022_400, hashes: vec![] };
+    Kept { whole: have == 3, have, card }
+}
+
+#[test]
+fn choosing_getting_and_deleting_maps() {
+    let mut a = app();
+    press(&mut a, "");
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(a.order(), Some(Order::List));
+    assert_eq!(a.order(), None);
+    a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
+    // The first is the island, the last is getting one.
+    press_all(&mut a, &[Key::Down, Key::Enter]);
+    assert_eq!(a.order(), Some(Order::Open(Some("0000000a".into()))));
+    assert_eq!(a.to_saved().last, "0000000a");
+    // Deleting asks, and Backspace means no.
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
+    a.order();
+    press_all(&mut a, &[Key::Down, Key::Char('d'), Key::Backspace]);
+    assert_eq!(a.order(), None);
+    press_all(&mut a, &[Key::Char('d'), Key::Enter]);
+    assert_eq!(a.order(), Some(Order::Remove("0000000a".into())));
+    // The island stays; half a map isn't opened but leads to the form.
+    press_all(&mut a, &[Key::Up, Key::Up, Key::Char('d')]);
+    assert_eq!(a.order(), None);
+    press_all(&mut a, &[Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(a.order(), None);
+        press(&mut a, "192.168.1.20");
+    // Enter goes to what is missing, never calls with half of it.
+    press_all(&mut a, &[Key::Enter]);
+    assert_eq!(a.order(), None);
+    press(&mut a, "abcd-efgh jkmn");
+    press_all(&mut a, &[Key::Enter]);
+    assert_eq!(a.order(), None);
+    press(&mut a, "pqrsxxx");
+    press_all(&mut a, &[Key::Enter]);
+    let plain = Wish { address: "192.168.1.20".into(), code: "ABCD EFGH JKMN PQRS".into(), place: String::new(), quarter_miles: 4 };
+    assert_eq!(a.order(), Some(Order::Get(plain.clone())));
+    // It fails; change the place; it works; open it.
+    assert!(a.line_news(Line::Failed("No.".into())));
+    assert!(!a.line_news(Line::Failed("No.".into())), "the same again is no news");
+    press_all(&mut a, &[Key::Backspace]);
+    press(&mut a, "0290");
+    press_all(&mut a, &[Key::Enter]);
+    assert_eq!(a.order(), None);
+    press(&mut a, "3");
+    press_all(&mut a, &[Key::Down, Key::Backspace]);
+    press(&mut a, "2.5");
+    press_all(&mut a, &[Key::Enter]);
+    assert_eq!(a.order(), Some(Order::Get(Wish { place: "02903".into(), quarter_miles: 10, ..plain })));
+    a.line_news(Line::Getting { done: 5, of: 10 });
+    // Looking at the map in between doesn't stop it.
+    press_all(&mut a, &[Key::F(1), Key::Backspace]);
+    assert_eq!(a.order(), None);
+    assert!(!a.line_news(Line::Done("0000000c".into(), "New".into())), "not on that page");
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
+    a.order();
+    a.line_news(Line::Getting { done: 6, of: 10 });
+    press_all(&mut a, &[Key::Down, Key::Down, Key::Down, Key::Enter, Key::Backspace]);
+    assert_eq!(a.order(), Some(Order::Stop));
+    // The address is remembered, the code isn't.
+    let saved = serde_json::to_string(&a.to_saved()).unwrap();
+    assert!(saved.contains("192.168.1.20") && !saved.contains("ABCD") && !saved.contains("02903"));
 }

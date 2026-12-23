@@ -4,6 +4,10 @@
 //! This crate registers with GAM, routes messages, saves, and paints.
 
 mod app;
+#[cfg(not(target_family = "wasm"))]
+mod disk;
+#[cfg(not(target_family = "wasm"))]
+mod far;
 
 use num_traits::{FromPrimitive, ToPrimitive};
 use precursor_appkit::{app as kit, keys, pump, store};
@@ -19,6 +23,8 @@ pub(crate) enum AppOp {
     BasisChanged,
     /// Blocking scalar from the pump; answered with `pump::ack`.
     Tick,
+    /// News from the call to a computer.
+    Far,
     Quit,
 }
 
@@ -49,6 +55,7 @@ fn main() -> ! {
 
     let mut app = app::App::new(reg.screen, store);
     app.attach_pump(pump::Pump::spawn(xous::connect(sid).unwrap(), AppOp::Tick.to_usize().unwrap(), app::PAUSE_MS));
+    app.attach_far(far::Far::new(xous::connect(sid).unwrap(), AppOp::Far.to_usize().unwrap()));
     let mut foreground = true;
 
     loop {
@@ -95,6 +102,11 @@ fn main() -> ! {
                     app.draw();
                 }
                 pump::ack(&msg);
+            }
+            Some(AppOp::Far) => {
+                if app.far_news() && foreground {
+                    app.draw();
+                }
             }
             Some(AppOp::Quit) => break,
             None => log::warn!("unknown opcode {:?}", msg.body.id()),

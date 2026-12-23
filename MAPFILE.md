@@ -40,15 +40,27 @@ A **tile** is a list of parts: names, water, wood, park, sand, town, building, r
 
 **In the app (now).** Orlock is part of the program (`include_bytes!`). Such data belongs to the program's read-only part, which Xous is able to run from flash; whether this app is placed so depends on how the image is built, and we haven't measured it. Good for a small map, not for a country: every build carries it, and it isn't secret.
 
-**In the PDDB (planned, not built).** From reading the source of Xous, not from trying it:
+**In the PDDB.** `src/disk.rs` and `core/src/shelf.rs`. A dictionary `atlas.maps`, and in it for each map:
+
+| Key | What |
+|---|---|
+| `<id>.part` | The card of a map that isn't complete. Written first, taken away last. |
+| `<id>.000`, `<id>.001` and so on | The file in pieces of 1 MB. The last is shorter. |
+| `<id>` | The card once every piece has been checked. Only a map with this key is offered. |
+
+A card is JSON: id, title, size, the day it was made, and the SHA-256 of each piece. A copy that breaks off goes on with the first piece that isn't there. At the end every piece is read back from storage and checked before `<id>` is written. Deleting goes the other way round, so half a map never looks like a whole one.
+
+All keys of a map go into one basis: the one opened last, when the copy begins. A map in the main basis can be read by anyone who has the device unlocked, and which places you carry a map of says something about you. So open a secret basis first if that matters. When it is locked, the app shows the island and says that the map isn't here. Unlock it, and the map is back.
+
+From reading the source of Xous, and **not measured on a device**:
 
 - The PDDB has 98 MB of flash on a Precursor (`PDDB_LEN`), shared with everything else.
-- A key can be far larger than any map and can be read from the middle: `PddbKey` has `Seek`, and a read moves at most one 4 KB message at a time. That fits what the app asks for: single tiles and 4 KB pages.
-- Each 4 KB page of flash is encrypted for itself and carries 4,064 bytes or a little less. A read from the middle decrypts the pages it touches, not the whole key.
-- The PDDB keeps an entry in memory for every page in use, and its heap ends at 2 MB. A 50 MB map is some 12,900 pages. That is the real limit, more than the flash. We would stay under 20 MB until it has been measured.
+- A read from the middle of a key moves at most one 4 KB message at a time and decrypts only the pages it touches, each 4,064 bytes of data. The app asks for single tiles and 4 KB pages.
+- The PDDB's own memory is the limit, more than the flash. It keeps an entry for every page in use, about 17 bytes with the table's spare room, and the table doubles when it is full. A 20 MB map is some 5,200 pages, so a table of about 140 KB; 50 MB is 12,900 pages and 280 KB, of a heap that ends at 2 MB and holds everyone's keys. That is why `bake` speaks up at 20 MB, and `atlas-core` refuses more than 60 MB.
+- How long it takes to write a megabyte, or to read a tile, is unknown to us.
 
-So: a dictionary `atlas.maps`, and in it for each map the keys `<id>.000`, `<id>.001` and so on, 1 MB each, with a key `<id>` written last that holds the header and the number of pieces. Pieces rather than one key, because writing 20 MB takes long: a copy that breaks off can go on where it stopped, and a map without its last key isn't offered. In the app this is one more `Source` (`core/src/map.rs`), two methods: `read(at, out)` and `size()`. A piece is opened once and kept open, and reads are lined up with 4 KB.
+## How a map gets there
 
-A map in the main basis can be read by anyone who has the device unlocked. Which places you carry a map of says something about you, so a map can go into a secret basis too: `Source` returns false when the basis is locked, and the app falls back to the island.
+`atlas-send` on a computer, `src/far.rs` on the device, and `link/` for both. One TCP connection, port 7766. The way it is encrypted is taken from the app Pocket: both ends make a new X25519 key, the shared secret is mixed with the one-time code (75 random bits, 16 signs with a check sign) by HKDF-SHA-256, and everything after that is AES-256-GCM-SIV with a counter as the nonce. The names of the ends are in the labels, so nobody can play one end's messages back to it. Someone who calls the computer without knowing the code can take one message home and try codes on it; that is why the code has 75 bits, and why it ends with the program. This way of putting published parts together is our own, and nobody outside has reviewed it.
 
-How a file gets onto the device is a separate matter: over USB as a disk, or from a computer on the same network. Neither is built.
+The device asks, the computer answers: what do you have; make a map of this place; bytes `at` to `at + len` of map `id`, 32 KB at a time. What isn't hidden: that these two talk, and how much, so the size of the map.

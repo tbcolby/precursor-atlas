@@ -285,9 +285,18 @@ fn contract(r: &Roads) -> Ladder {
         queue.push(Reverse((worth(new, &out, &back, 0, 0, m as usize), m)));
     }
     let mut done = vec![false; n];
+    let mut left = n;
     while let Some(Reverse((_, m))) = queue.pop() {
         if done[m as usize] {
             continue;
+        }
+        // Near the top everything hangs together with everything, and lists take for ever.
+        if left <= CORE && left % 64 == 0 {
+            let alive: Vec<u32> = (0..n as u32).filter(|&i| !done[i as usize]).collect();
+            if alive.iter().map(|&i| out[i as usize].len()).sum::<usize>() > left * 16 {
+                top(&alive, &out, &mut l);
+                return l;
+            }
         }
         let new = shortcuts(&out, &back, m, 2000);
         let now = worth(new.len(), &out, &back, gone[m as usize], l.level[m as usize], m as usize);
@@ -296,6 +305,7 @@ fn contract(r: &Roads) -> Ladder {
             continue;
         }
         done[m as usize] = true;
+        left -= 1;
         let (away, toward) = (std::mem::take(&mut out[m as usize]), std::mem::take(&mut back[m as usize]));
         for a in &away {
             back[a.to as usize].retain(|b| b.to != m);
@@ -314,6 +324,85 @@ fn contract(r: &Roads) -> Ladder {
         l.up[m as usize] = away.into_iter().map(|a| (a, true)).chain(toward.into_iter().map(|a| (a, false))).collect();
     }
     l
+}
+
+/// At most so many crossings are finished off by `top`.
+const CORE: usize = 2048;
+
+/// The top of the ladder: the same as `contract`, but in tables, one row and one column
+/// for each crossing. It first finds how far everything is from everything. Taking a
+/// crossing away never changes that, so a shortcut longer than it is never needed.
+fn top(alive: &[u32], out: &[Vec<Arc>], l: &mut Ladder) {
+    const NONE: u32 = u32::MAX;
+    let n = alive.len();
+    let mut own = std::collections::HashMap::new();
+    own.extend(alive.iter().enumerate().map(|(i, &a)| (a, i)));
+    let mut arcs: Vec<Option<Arc>> = vec![None; n * n];
+    let (mut away, mut toward) = (vec![Vec::new(); n], vec![Vec::new(); n]);
+    for (i, &a) in alive.iter().enumerate() {
+        for b in &out[a as usize] {
+            let j = own[&b.to];
+            arcs[i * n + j] = Some(*b);
+            away[i].push(j);
+            toward[j].push(i);
+        }
+    }
+    let mut far = vec![NONE; n * n];
+    let mut heap = BinaryHeap::new();
+    for (i, row) in far.chunks_mut(n).enumerate() {
+        row[i] = 0;
+        heap.push(Reverse((0u32, i)));
+        while let Some(Reverse((d, at))) = heap.pop() {
+            if d > row[at] {
+                continue;
+            }
+            for &j in &away[at] {
+                let k = d + arcs[at * n + j].map_or(0, |a| a.cost);
+                if k < row[j] {
+                    row[j] = k;
+                    heap.push(Reverse((k, j)));
+                }
+            }
+        }
+    }
+    let shortcuts = |arcs: &[Option<Arc>], away: &[usize], toward: &[usize], m: usize| {
+        let mut new = Vec::new();
+        for &a in toward {
+            let first = arcs[a * n + m].map_or(0, |x| x.cost);
+            for &b in away {
+                let k = first + arcs[m * n + b].map_or(0, |x| x.cost);
+                if a != b && k <= far[a * n + b] && arcs[a * n + b].is_none_or(|x| x.cost > k) {
+                    new.push((a, b, k));
+                }
+            }
+        }
+        new
+    };
+    let worth = |new: usize, away: &[usize], toward: &[usize], level: u32| 4 * new as i64 - 2 * (away.len() + toward.len()) as i64 + 2 * level as i64;
+    let mut queue: BinaryHeap<Reverse<(i64, usize)>> = (0..n).map(|m| Reverse((worth(shortcuts(&arcs, &away[m], &toward[m], m).len(), &away[m], &toward[m], l.level[alive[m] as usize]), m))).collect();
+    while let Some(Reverse((_, m))) = queue.pop() {
+        let new = shortcuts(&arcs, &away[m], &toward[m], m);
+        let now = worth(new.len(), &away[m], &toward[m], l.level[alive[m] as usize]);
+        if queue.peek().is_some_and(|Reverse((k, _))| now > *k) {
+            queue.push(Reverse((now, m)));
+            continue;
+        }
+        let (to, from) = (std::mem::take(&mut away[m]), std::mem::take(&mut toward[m]));
+        to.iter().for_each(|&b| toward[b].retain(|&x| x != m));
+        from.iter().for_each(|&a| away[a].retain(|&x| x != m));
+        for (a, b, cost) in new {
+            if arcs[a * n + b].replace(Arc { to: alive[b], cost, via: Via::Over(alive[m]) }).is_none() {
+                away[a].push(b);
+                toward[b].push(a);
+            }
+        }
+        let level = l.level[alive[m] as usize] + 1;
+        to.iter().chain(&from).for_each(|&i| l.level[alive[i] as usize] = l.level[alive[i] as usize].max(level));
+        // An arc longer than the best way is no part of any.
+        let up = to.iter().filter_map(|&b| arcs[m * n + b].filter(|x| x.cost <= far[m * n + b]).map(|x| (x, true)));
+        let down = from.iter().filter_map(|&a| arcs[a * n + m].filter(|x| x.cost <= far[a * n + m]).map(|x| (Arc { to: alive[a], ..x }, false)));
+        l.up[alive[m] as usize] = up.chain(down).collect();
+    }
 }
 
 fn small(b: &mut Vec<u8>, v: u32, wide: usize) { b.extend(&v.to_le_bytes()[..wide]) }

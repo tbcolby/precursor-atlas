@@ -1,14 +1,26 @@
 //! Presses keys in the app and keeps pictures: `play MAP|- OUT key key ... shot ...`.
 //! Keys are `up`, `down`, `left`, `right`, `enter`, `back`, `f1` to `f4`, `space`;
-//! anything else is typed letter by letter. `down:3` presses it three times.
+//! `~calling`, `~getting` and the like are news from a computer; anything else is
+//! typed letter by letter. `down:3` presses it three times.
 
 use atlas_core::atlas::Atlas;
 use atlas_core::map::Map;
+use atlas_core::maps::{Line, Order};
+use atlas_core::shelf::{Card, Kept, PIECE};
 use precursor_appkit_core::keys::Key;
 
 /// A pretend screen, as large as the one on a Precursor. The app asks for its size.
 const WIDE: i32 = 336; // lint-allow(hardcoded-screen): no screen to ask here
 const HIGH: i32 = 503;
+
+/// Maps for the page of maps.
+fn shelf() -> Vec<Kept> {
+    let map = |id: &str, title: &str, size: u32, have: u32| {
+        let card = Card { version: 1, id: id.into(), title: title.into(), size, made: 1_798_022_400, hashes: Vec::new() };
+        Kept { whole: have == size.div_ceil(PIECE), have, card }
+    };
+    vec![map("00000001", "Little Fennel", 21_300, 1), map("00000002", "Great Quern", 4_900_000, 5), map("00000003", "The Long Coast from Harrow to Saint Aldhelm", 18_400_000, 7)]
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +57,37 @@ fn main() {
                 n += 1;
                 continue;
             }
+            // What a computer on the line would bring about.
+            "~calling" => {
+                app.line_news(Line::Calling);
+                app.draw(|_, _| {});
+                continue;
+            }
+            "~working" => {
+                app.line_news(Line::Working("Asking OpenStreetMap for the streets around 00000, 1 mile each way.".into()));
+                app.draw(|_, _| {});
+                continue;
+            }
+            "~getting" => {
+                app.line_news(Line::Getting { done: 3_300_000, of: 5_800_000 });
+                app.draw(|_, _| {});
+                continue;
+            }
+            "~checking" => {
+                app.line_news(Line::Checking { done: 1_300_000, of: 5_800_000 });
+                app.draw(|_, _| {});
+                continue;
+            }
+            "~done" => {
+                app.line_news(Line::Done("00000001".into(), "Little Fennel".into()));
+                app.draw(|_, _| {});
+                continue;
+            }
+            "~failed" => {
+                app.line_news(Line::Failed("That computer is there, but atlas-send isn't running on it.".into()));
+                app.draw(|_, _| {});
+                continue;
+            }
             text => {
                 for c in text.chars() {
                     app.on_key(Key::Char(c));
@@ -55,6 +98,9 @@ fn main() {
         };
         for _ in 0..times {
             app.on_key(key);
+            if app.order() == Some(Order::List) {
+                app.shelf(Some(shelf()));
+            }
             let mut rects = 0;
             app.draw(|_, _| rects += 1);
             if std::env::var_os("RECTS").is_some() {
