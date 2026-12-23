@@ -12,6 +12,7 @@ pub mod osm;
 pub mod pbf;
 pub mod shapes;
 pub mod sides;
+pub mod tidy;
 pub mod world;
 pub mod xml;
 

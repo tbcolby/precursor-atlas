@@ -327,7 +327,7 @@ fn contract(r: &Roads) -> Ladder {
 }
 
 /// At most so many crossings are finished off by `top`.
-const CORE: usize = 2048;
+const CORE: usize = 4096;
 
 /// The top of the ladder: the same as `contract`, but in tables, one row and one column
 /// for each crossing. It first finds how far everything is from everything. Taking a
@@ -337,12 +337,18 @@ fn top(alive: &[u32], out: &[Vec<Arc>], l: &mut Ladder) {
     let n = alive.len();
     let mut own = std::collections::HashMap::new();
     own.extend(alive.iter().enumerate().map(|(i, &a)| (a, i)));
-    let mut arcs: Vec<Option<Arc>> = vec![None; n * n];
+    // How long the arc from one to another is, and by way of what: the top bit is for shortcuts.
+    let (mut cost, mut via) = (vec![NONE; n * n], vec![0u32; n * n]);
+    const OVER: u32 = 1 << 31;
     let (mut away, mut toward) = (vec![Vec::new(); n], vec![Vec::new(); n]);
     for (i, &a) in alive.iter().enumerate() {
         for b in &out[a as usize] {
             let j = own[&b.to];
-            arcs[i * n + j] = Some(*b);
+            cost[i * n + j] = b.cost;
+            via[i * n + j] = match b.via {
+                Via::Edge(e) => e,
+                Via::Over(m) => m | OVER,
+            };
             away[i].push(j);
             toward[j].push(i);
         }
@@ -357,7 +363,7 @@ fn top(alive: &[u32], out: &[Vec<Arc>], l: &mut Ladder) {
                 continue;
             }
             for &j in &away[at] {
-                let k = d + arcs[at * n + j].map_or(0, |a| a.cost);
+                let k = d + cost[at * n + j];
                 if k < row[j] {
                     row[j] = k;
                     heap.push(Reverse((k, j)));
@@ -365,13 +371,13 @@ fn top(alive: &[u32], out: &[Vec<Arc>], l: &mut Ladder) {
             }
         }
     }
-    let shortcuts = |arcs: &[Option<Arc>], away: &[usize], toward: &[usize], m: usize| {
+    let shortcuts = |cost: &[u32], away: &[usize], toward: &[usize], m: usize| {
         let mut new = Vec::new();
         for &a in toward {
-            let first = arcs[a * n + m].map_or(0, |x| x.cost);
+            let first = cost[a * n + m];
             for &b in away {
-                let k = first + arcs[m * n + b].map_or(0, |x| x.cost);
-                if a != b && k <= far[a * n + b] && arcs[a * n + b].is_none_or(|x| x.cost > k) {
+                let k = first + cost[m * n + b];
+                if a != b && k <= far[a * n + b] && cost[a * n + b] > k {
                     new.push((a, b, k));
                 }
             }
@@ -379,9 +385,9 @@ fn top(alive: &[u32], out: &[Vec<Arc>], l: &mut Ladder) {
         new
     };
     let worth = |new: usize, away: &[usize], toward: &[usize], level: u32| 4 * new as i64 - 2 * (away.len() + toward.len()) as i64 + 2 * level as i64;
-    let mut queue: BinaryHeap<Reverse<(i64, usize)>> = (0..n).map(|m| Reverse((worth(shortcuts(&arcs, &away[m], &toward[m], m).len(), &away[m], &toward[m], l.level[alive[m] as usize]), m))).collect();
+    let mut queue: BinaryHeap<Reverse<(i64, usize)>> = (0..n).map(|m| Reverse((worth(shortcuts(&cost, &away[m], &toward[m], m).len(), &away[m], &toward[m], l.level[alive[m] as usize]), m))).collect();
     while let Some(Reverse((_, m))) = queue.pop() {
-        let new = shortcuts(&arcs, &away[m], &toward[m], m);
+        let new = shortcuts(&cost, &away[m], &toward[m], m);
         let now = worth(new.len(), &away[m], &toward[m], l.level[alive[m] as usize]);
         if queue.peek().is_some_and(|Reverse((k, _))| now > *k) {
             queue.push(Reverse((now, m)));
@@ -390,17 +396,22 @@ fn top(alive: &[u32], out: &[Vec<Arc>], l: &mut Ladder) {
         let (to, from) = (std::mem::take(&mut away[m]), std::mem::take(&mut toward[m]));
         to.iter().for_each(|&b| toward[b].retain(|&x| x != m));
         from.iter().for_each(|&a| away[a].retain(|&x| x != m));
-        for (a, b, cost) in new {
-            if arcs[a * n + b].replace(Arc { to: alive[b], cost, via: Via::Over(alive[m]) }).is_none() {
+        for (a, b, k) in new {
+            if cost[a * n + b] == NONE {
                 away[a].push(b);
                 toward[b].push(a);
             }
+            (cost[a * n + b], via[a * n + b]) = (k, alive[m] | OVER);
         }
         let level = l.level[alive[m] as usize] + 1;
         to.iter().chain(&from).for_each(|&i| l.level[alive[i] as usize] = l.level[alive[i] as usize].max(level));
         // An arc longer than the best way is no part of any.
-        let up = to.iter().filter_map(|&b| arcs[m * n + b].filter(|x| x.cost <= far[m * n + b]).map(|x| (x, true)));
-        let down = from.iter().filter_map(|&a| arcs[a * n + m].filter(|x| x.cost <= far[a * n + m]).map(|x| (Arc { to: alive[a], ..x }, false)));
+        let arc = |from: usize, at: usize, to: usize| {
+            let v = via[at];
+            (cost[at] <= far[at]).then(|| Arc { to: alive[to], cost: cost[at], via: if v & OVER != 0 { Via::Over(v & !OVER) } else { Via::Edge(v) } }).filter(|_| from != to)
+        };
+        let up = to.iter().filter_map(|&b| arc(m, m * n + b, b)).map(|x| (x, true));
+        let down = from.iter().filter_map(|&a| arc(m, a * n + m, a)).map(|x| (x, false));
         l.up[alive[m] as usize] = up.chain(down).collect();
     }
 }
@@ -560,4 +571,65 @@ fn squares(world: &World, net: &Net, edge_at: &[u32]) -> Vec<u8> {
     out.extend(((head + body.len()) as u32).to_le_bytes());
     out.extend(body);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::names::Dice;
+
+    /// From `a` to all others. `up`: only to what is higher, along (or against) the arcs.
+    fn costs(n: usize, a: usize, next: impl Fn(usize) -> Vec<(u32, u32)>) -> Vec<u32> {
+        let mut far = vec![u32::MAX; n];
+        let mut heap = BinaryHeap::from([Reverse((0, a as u32))]);
+        far[a] = 0;
+        while let Some(Reverse((d, at))) = heap.pop() {
+            for (to, cost) in next(at as usize) {
+                if d + cost < far[to as usize] {
+                    far[to as usize] = d + cost;
+                    heap.push(Reverse((d + cost, to)));
+                }
+            }
+        }
+        far
+    }
+
+    /// Dense enough for the tables: the ladder still knows every shortest way, and
+    /// each shortcut is as long as the two arcs it stands for.
+    #[test]
+    fn the_top_of_the_ladder_is_right() {
+        for seed in 0..6 {
+            let mut d = Dice::new(seed);
+            let n = 192;
+            let mut r = Roads { place: (0..n as u32).collect(), out: vec![Vec::new(); n], back: vec![Vec::new(); n], copies: Vec::new() };
+            for e in 0..n as u32 * 24 {
+                let (a, b, cost) = (d.upto(n), d.upto(n), 1 + d.upto(if seed % 2 == 0 { 9 } else { 5000 }) as u32);
+                if a != b {
+                    put(&mut r.out[a], Arc { to: b as u32, cost, via: Via::Edge(e) });
+                    put(&mut r.back[b], Arc { to: a as u32, cost, via: Via::Edge(e) });
+                }
+            }
+            let l = contract(&r);
+            let arc = |low: usize, to: u32, away: bool| l.up[low].iter().filter(|(a, w)| a.to == to && *w == away).map(|(a, _)| a.cost).min();
+            for (i, up) in l.up.iter().enumerate() {
+                for (a, away) in up {
+                    assert!(l.level[a.to as usize] > l.level[i]);
+                    if let Via::Over(m) = a.via {
+                        let (from, to) = if *away { (i as u32, a.to) } else { (a.to, i as u32) };
+                        assert_eq!(arc(m as usize, from, false).unwrap() + arc(m as usize, to, true).unwrap(), a.cost);
+                    }
+                }
+            }
+            for a in 0..12 {
+                let real = costs(n, a, |i| r.out[i].iter().map(|a| (a.to, a.cost)).collect());
+                let rise = |away: bool| { let l = &l; move |i: usize| l.up[i].iter().filter(|u| u.1 == away).map(|u| (u.0.to, u.0.cost)).collect::<Vec<_>>() };
+                let up = costs(n, a, rise(true));
+                for b in (0..n).filter(|&b| b != a) {
+                    let down = costs(n, b, rise(false));
+                    let best = (0..n).map(|m| up[m].saturating_add(down[m])).min().unwrap();
+                    assert_eq!(best, real[b], "{seed}: {a} to {b}");
+                }
+            }
+        }
+    }
 }

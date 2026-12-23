@@ -276,15 +276,15 @@ fn tiles(world: &World) -> (Vec<u8>, Vec<Level>) {
         for w in &world.ways {
             let wanted = match lo {
                 0 => true,
-                3 => w.road != Road::Steps,
+                3 => w.road != Road::Steps && !w.minor,
                 5 => w.road <= Road::Second || w.road == Road::Ferry,
                 7 => w.road <= Road::Main || w.road == Road::Ferry,
                 _ => w.road <= Road::Main,
             };
             if wanted {
                 let points: Vec<P> = w.nodes.iter().map(|&n| world.nodes[n as usize]).collect();
-                let class = w.road as u8 | (w.bridge as u8) << 4 | (w.one_way as u8) << 5;
-                let named = lo == 0 || lo == 3 && w.road <= Road::Second || w.road <= Road::Main || w.road == Road::Ferry;
+                let class = w.road as u8 | (w.bridge as u8) << 4 | (w.one_way as u8) << 5 | (w.minor as u8) << 6;
+                let named = w.beside.is_none() && (lo == 0 || lo == 3 && w.road <= Road::Street || w.road <= Road::Main || w.road == Road::Ferry);
                 s.line(part::ROAD, class, if named { &w.name } else { "" }, &simplify(&points, slack));
             }
         }

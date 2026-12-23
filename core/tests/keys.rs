@@ -147,7 +147,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -318,14 +318,14 @@ fn choosing_getting_and_deleting_maps() {
     assert!(a.line_news(Line::Failed("No.".into())));
     assert!(!a.line_news(Line::Failed("No.".into())), "the same again is no news");
     press_all(&mut a, &[Key::Backspace]);
-    press(&mut a, "0290");
+    press(&mut a, "1234");
     press_all(&mut a, &[Key::Enter]);
     assert_eq!(a.order(), None);
-    press(&mut a, "3");
+    press(&mut a, "5");
     press_all(&mut a, &[Key::Down, Key::Backspace]);
     press(&mut a, "2.5");
     press_all(&mut a, &[Key::Enter]);
-    assert_eq!(a.order(), Some(Order::Get(Wish { place: "02903".into(), quarter_miles: 10, ..plain })));
+    assert_eq!(a.order(), Some(Order::Get(Wish { place: "12345".into(), quarter_miles: 10, ..plain })));
     a.line_news(Line::Getting { done: 5, of: 10 });
     // Looking at the map in between doesn't stop it.
     press_all(&mut a, &[Key::F(1), Key::Backspace]);
@@ -339,5 +339,5 @@ fn choosing_getting_and_deleting_maps() {
     assert_eq!(a.order(), Some(Order::Stop));
     // The address is remembered, the code isn't.
     let saved = serde_json::to_string(&a.to_saved()).unwrap();
-    assert!(saved.contains("192.168.1.20") && !saved.contains("ABCD") && !saved.contains("02903"));
+    assert!(saved.contains("192.168.1.20") && !saved.contains("ABCD") && !saved.contains("12345"));
 }

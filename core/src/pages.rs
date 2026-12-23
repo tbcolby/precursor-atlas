@@ -90,6 +90,9 @@ impl Atlas {
         let pins = self.my_pins();
         clear.extend(pins.iter().map(|&i| view.dot(self.pins[i].at)).map(|p| Rect::new(p.0 - 7, p.1 - 17, p.0 + 7, p.1 + 1)));
         clear.extend(self.here.map(|h| around(view.dot(h))));
+        // The cross has to be seen, and would strike out letters: names keep off its arms.
+        let (x, y) = (view.w / 2, view.h / 2);
+        clear.extend([Rect::new(x - 14, y - 2, x + 14, y + 2), Rect::new(x - 2, y - 14, x + 2, y + 14)]);
         clear.retain(|r| r.meets(&view.area()));
         self.placed.clear();
         self.artist.labels(&mut self.map, view, &mut c, &clear, Some(&mut self.placed));

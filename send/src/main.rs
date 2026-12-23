@@ -14,8 +14,8 @@ const USE: &str = "\
 Hands a map to Atlas on a Precursor.
 
   atlas-send town.map --lan               a map you made with bake
-  atlas-send --zip 02903 --miles 1 --lan  look up a zip code, fetch and make its map
-  atlas-send --at 41.82,-71.41 --lan      the same for a latitude and longitude
+  atlas-send --zip 12345 --miles 1 --lan  look up a zip code, fetch and make its map
+  atlas-send --at 51.5,-0.12 --lan        the same for a latitude and longitude
   atlas-send --lan                        wait for a zip code typed on the Precursor
 
   --miles N    how far each way, 0.25 to 10 (1 if you don't say)

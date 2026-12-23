@@ -5,9 +5,9 @@
 /// All we ever ask about. Other keys are thrown away on the way in.
 #[rustfmt::skip]
 const KEYS: &[&str] = &[
-    "access", "addr:housenumber", "addr:street", "amenity", "area", "bicycle", "boundary", "bridge", "building", "cycleway", "except", "ferry",
-    "foot", "highway", "historic", "int_name", "junction", "landuse", "layer", "leisure", "loc_name", "man_made", "motor_vehicle", "motorcar",
-    "name", "name:en", "natural", "oneway", "oneway:bicycle", "place", "population", "proposed", "railway", "ref", "restriction", "restriction:motorcar",
+    "abandoned", "access", "addr:housenumber", "addr:street", "amenity", "area", "bicycle", "boundary", "bridge", "building", "construction", "cycleway", "disused", "except", "ferry",
+    "foot", "footway", "highway", "historic", "int_name", "junction", "landuse", "layer", "leisure", "loc_name", "man_made", "motor_vehicle", "motorcar",
+    "motorroad", "name", "name:en", "natural", "oneway", "oneway:bicycle", "place", "population", "proposed", "railway", "ref", "restriction", "restriction:motorcar",
     "route", "service", "shop", "tourism", "tunnel", "type", "vehicle", "waterway", "width",
 ];
 

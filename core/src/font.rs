@@ -112,6 +112,9 @@ pub fn fold(c: char) -> impl Iterator<Item = char> {
     a.to_lowercase().next().into_iter().chain(b)
 }
 
+/// Do we have this letter, with or without its accent?
+pub fn knows(c: char) -> bool { [Some(plain(c).0), fold(c).next()].into_iter().flatten().any(|c| c == ' ' || PLAIN.binary_search_by_key(&(c as u32), |g| g.code).is_ok()) }
+
 fn find(face: Face, c: char) -> Shape {
     let set: &'static [Glyph] = if face == Face::Plain { &PLAIN } else { &ROMAN };
     let look = |c: char| set.binary_search_by_key(&(c as u32), |g| g.code).ok().map(|i| &set[i]);

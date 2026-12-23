@@ -90,6 +90,10 @@ pub fn edge(map: &mut Map, id: u32) -> Option<Edge> {
         at = (at.0.wrapping_add(s.zig()?), at.1.wrapping_add(s.zig()?));
         points.push(at);
     }
+    // Far beyond any map: damage, and too large to reckon with.
+    if points.iter().any(|p| p.0.unsigned_abs().max(p.1.unsigned_abs()) > 1 << 29) {
+        return None;
+    }
     Some(Edge { id, ends, road: Road::from(class & 15), access: class >> 4, bits, length: length.max(1), name: name.checked_sub(1), points })
 }
 
@@ -612,7 +616,63 @@ fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -
     }
     let (road, name, came) = before.map_or((Road::Street, None, (0, -1)), |b| (b.0.road, b.0.name, b.1));
     r.steps.push(Step { turn: Turn::End, at: end, road, name, length: 0, mark: r.line.len() as u32 - 1, came });
+    calm(&mut r);
     Some(r)
+}
+
+/// Decimetres of a path, or of a lane, without a name that aren't worth a word.
+const STUB: u32 = 400;
+const SHORT_LANE: u32 = 200;
+/// So far a path without a name may lead beside a street before it goes on.
+const ASIDE: u32 = 1500;
+
+/// Fewer words: a few metres over a crossing or from one path to the next belong to
+/// what comes after them, and going on along the same street is no step.
+fn calm(r: &mut Route) {
+    let line = &r.line;
+    let mut out: Vec<Step> = Vec::with_capacity(r.steps.len());
+    let mut all = core::mem::take(&mut r.steps).into_iter().peekable();
+    while let Some(s) = all.next() {
+        if s.turn != Turn::End && s.name.is_none() && (s.road == Road::Path && s.length < STUB || s.road == Road::Service && s.length < SHORT_LANE) {
+            match (all.peek_mut(), out.last_mut()) {
+                (Some(next), _) if next.turn != Turn::End => {
+                    let ahead = heading(line.get(next.mark as usize..).unwrap_or(&[]).iter().copied());
+                    next.turn = match (s.turn, next.turn) {
+                        (Turn::Start(_), _) => Turn::Start(wind(ahead)),
+                        (_, ring @ Turn::Ring(_)) => ring,
+                        _ => turn(s.came, ahead),
+                    };
+                    (next.at, next.mark, next.came) = (s.at, s.mark, s.came);
+                    next.length += s.length;
+                    continue;
+                }
+                (_, Some(before)) => {
+                    before.length += s.length;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        match out.last_mut() {
+            Some(before) if s.name.is_some() && before.name == s.name && matches!(s.turn, Turn::Straight | Turn::SlightLeft | Turn::SlightRight) => before.length += s.length,
+            Some(before) if s.name.is_none() && before.name.is_none() && before.road == s.road && s.turn == Turn::Straight => before.length += s.length,
+            _ => out.push(s),
+        }
+    }
+    // Off a street and soon on it again: over a square, or round a corner of its pavement.
+    let mut i = 0;
+    while i + 2 < out.len() {
+        let (a, b, c) = (&out[i], &out[i + 1], &out[i + 2]);
+        let plain = |s: &Step| !matches!(s.turn, Turn::Ring(_) | Turn::End | Turn::Back) && !matches!(s.road, Road::Ferry | Road::Steps);
+        let brief = b.length < STUB || b.name.is_none() && b.road == Road::Path && b.length < ASIDE;
+        if a.name.is_some() && a.name == c.name && a.road != Road::Ferry && brief && plain(b) && plain(c) {
+            out[i].length += out[i + 1].length + out[i + 2].length;
+            out.drain(i + 1..i + 3);
+        } else {
+            i += 1;
+        }
+    }
+    r.steps = out;
 }
 
 /// A street that meets another, and where.
@@ -625,7 +685,9 @@ pub struct Crossing {
 /// The named streets that meet the street with this record, in order along it.
 pub fn crossings(map: &mut Map, street: u32, near: P) -> Vec<Crossing> {
     let mut out: Vec<Crossing> = Vec::new();
-    let Some(start) = nearest(map, near, 1 << 13, |e| e.name == Some(street)) else { return out };
+    // The street itself rather than its pavement.
+    let mine = |e: &Edge| e.name == Some(street);
+    let Some(start) = nearest(map, near, 1 << 13, |e| mine(e) && e.road < Road::Path).or_else(|| nearest(map, near, 1 << 13, mine)) else { return out };
     let Some(first) = edge(map, start.edge) else { return out };
     // Walk to one end, then back to the other, and everything that hangs on.
     let mut seen: Vec<u32> = Vec::new();
@@ -646,9 +708,13 @@ pub fn crossings(map: &mut Map, street: u32, near: P) -> Vec<Crossing> {
             if e.name == Some(street) {
                 todo.push(e.ends[!a.end as usize]);
             } else if let Some(name) = e.name.filter(|_| e.road != Road::Ferry) {
+                // Its pavement crosses a few metres beside it: that is the same corner.
                 let c = Crossing { at: j.at, name };
-                if !sides[side].contains(&c) {
-                    sides[side].push(c);
+                let same = |o: &Crossing| o.name == name && (o.at == j.at || distance(o.at, j.at) < 80);
+                match sides.iter_mut().flatten().find(|o| same(o)) {
+                    Some(o) if e.road < Road::Path => o.at = j.at,
+                    Some(_) => {}
+                    None => sides[side].push(c),
                 }
             }
         }

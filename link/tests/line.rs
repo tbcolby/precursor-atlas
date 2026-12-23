@@ -106,7 +106,7 @@ fn a_map_comes_over_whole() {
     let before = r.given.load(SeqCst);
     fetch(&mut talk, &c, &mut shelf, &mut on).unwrap();
     assert_eq!(r.given.load(SeqCst), before);
-    assert_eq!(ask(&mut talk, &Ask::Make { place: "02903".into(), quarter_miles: 4 }).unwrap(), Answer::Working("02903 4".into()));
+    assert_eq!(ask(&mut talk, &Ask::Make { place: "12345".into(), quarter_miles: 4 }).unwrap(), Answer::Working("12345 4".into()));
     assert!(shelf::remove(&mut shelf, &c.id));
     assert!(shelf.all.borrow().is_empty());
 }

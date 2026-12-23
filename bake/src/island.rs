@@ -281,7 +281,7 @@ impl Draft {
         for w in nodes.windows(2) {
             self.enter(w[0], w[1], id as u32);
         }
-        self.ways.push(Way { nodes, road, name, town, one_way: false, bike_both: false, roundabout: false, bridge: false, access: access_of(road) });
+        self.ways.push(Way { nodes, road, name, town, one_way: false, bike_both: false, roundabout: false, bridge: false, access: access_of(road), beside: None, minor: false });
         id
     }
 

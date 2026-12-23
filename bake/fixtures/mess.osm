@@ -1,0 +1,95 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Invented, all of it: what goes wrong in real data, once each. -->
+<osm version='0.6'>
+  <bounds minlat='50.0' minlon='-30.0' maxlat='50.01' maxlon='-29.98'/>
+  <node id='1' lat='50.0055056' lon='-29.9986053'/>
+  <node id='2' lat='50.0055056' lon='-29.9944212'/>
+  <node id='3' lat='50.0055056' lon='-29.9902371'/>
+  <node id='4' lat='50.0055056' lon='-29.9860530'/>
+  <node id='5' lat='50.0056135' lon='-29.9944212'/>
+  <node id='6' lat='50.0091011' lon='-29.9944212'/>
+  <node id='7' lat='50.0056135' lon='-29.9986053'/>
+  <node id='8' lat='50.0056135' lon='-29.9945607'/>
+  <node id='9' lat='50.0056135' lon='-29.9942817'/>
+  <node id='10' lat='50.0056135' lon='-29.9903766'/>
+  <node id='11' lat='50.0056045' lon='-29.9965132'/>
+  <node id='12' lat='50.0073034' lon='-29.9986053'/>
+  <node id='13' lat='50.0073034' lon='-29.9944212'/>
+  <node id='14' lat='50.0091011' lon='-29.9902371'/>
+  <node id='15' lat='50.0091011' lon='-29.9860530'/>
+  <node id='16' lat='50.0073034' lon='-29.9860530'/>
+  <node id='17' lat='50.0091011' lon='-29.9860530'/>
+  <node id='18' lat='50.0041573' lon='-29.9902371'/>
+  <node id='19' lat='50.0028090' lon='-29.9902371'/>
+  <node id='20' lat='50.0037079' lon='-29.9900697'><tag k="addr:street" v="Улица Мира"/><tag k="addr:housenumber" v="7"/></node>
+  <node id='21' lat='50.0041573' lon='-29.9874477'/>
+  <node id='22' lat='50.0028090' lon='-29.9874477'/>
+  <node id='23' lat='50.0042472' lon='-29.9877266'><tag k="amenity" v="cafe"/><tag k="name" v="Café 山の上 Lantern"/></node>
+  <node id='24' lat='50.0019101' lon='-29.9986053'/>
+  <node id='25' lat='50.0037079' lon='-29.9991632'/>
+  <node id='26' lat='50.0019101' lon='-29.9941423'/>
+  <node id='27' lat='50.0053258' lon='-29.9958159'><tag k="shop" v="bakery"/><tag k="name" v="Gone Bakery"/><tag k="disused" v="yes"/></node>
+  <node id='28' lat='50.0049663' lon='-29.9944909'/>
+  <node id='29' lat='50.0044270' lon='-29.9947001'/>
+  <node id='30' lat='50.0054607' lon='-29.9923291'/>
+  <node id='31' lat='50.0046067' lon='-29.9923291'/>
+  <node id='32' lat='50.0037079' lon='-29.9916318'/>
+  <node id='33' lat='50.0010112' lon='-29.9818689'/>
+  <node id='34' lat='50.0010112' lon='-29.9810321'/>
+  <node id='35' lat='50.0055056' lon='-29.9860530'/>
+  <node id='36' lat='50.0055056' lon='-29.9832636'/>
+  <node id='37' lat='50.0073034' lon='-29.9832636'/>
+  <node id='38' lat='50.0073034' lon='-29.9832636'/>
+  <node id='39' lat='50.0073034' lon='-29.9818689'/>
+  <node id='40' lat='50.0054157' lon='-29.9874477'/>
+  <node id='41' lat='50.0054157' lon='-29.9866109'/>
+  <node id='42' lat='50.0049663' lon='-29.9866109'/>
+  <node id='43' lat='50.0049663' lon='-29.9874477'/>
+  <node id='44' lat='50.0014607' lon='-29.9986053'/>
+  <node id='45' lat='50.0005618' lon='-29.9972106'/>
+  <node id='46' lat='50.0014607' lon='-29.9972106'/>
+  <node id='47' lat='50.0005618' lon='-29.9986053'/>
+  <node id='48' lat='50.0046067' lon='-29.9790795'/>
+  <node id='49' lat='50.0044270' lon='-29.9818689'/>
+  <node id='50' lat='50.0037079' lon='-29.9820084'/>
+  <node id='51' lat='50.0035281' lon='-29.9790795'/>
+  <node id='52' lat='50.0014607' lon='-29.9958159'/>
+  <node id='53' lat='50.0014607' lon='-29.9944212'/>
+  <node id='54' lat='50.0005618' lon='-29.9944212'/>
+  <node id='55' lat='50.0005618' lon='-29.9958159'/>
+  <node id='56' lat='50.0014157' lon='-29.9958159'/>
+  <node id='57' lat='50.0014607' lon='-29.9916318'/>
+  <node id='58' lat='50.0014607' lon='-29.9902371'/>
+  <node id='59' lat='50.0005618' lon='-29.9902371'/>
+  <node id='6' lat='50.0091011' lon='-29.9944212'/>
+  <way id='101'><nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/><tag k="highway" v="residential"/><tag k="name" v="High  Street"/></way>
+  <way id='102'><nd ref='2'/><nd ref='5'/><nd ref='6'/><tag k="highway" v="residential"/><tag k="name" v="Low Lane"/></way>
+  <way id='103'><nd ref='1'/><nd ref='7'/><tag k="highway" v="footway"/><tag k="footway" v="crossing"/></way>
+  <way id='104'><nd ref='7'/><nd ref='11'/><nd ref='8'/><tag k="highway" v="footway"/><tag k="footway" v="sidewalk"/></way>
+  <way id='105'><nd ref='8'/><nd ref='5'/><nd ref='9'/><tag k="highway" v="footway"/><tag k="footway" v="crossing"/></way>
+  <way id='106'><nd ref='9'/><nd ref='10'/><tag k="highway" v="footway"/></way>
+  <way id='107'><nd ref='6'/><nd ref='14'/><nd ref='15'/><tag k="highway" v="secondary"/><tag k="ref" v="B 12;B 14"/></way>
+  <way id='108'><nd ref='4'/><nd ref='16'/><nd ref='17'/><tag k="highway" v="residential"/></way>
+  <way id='109'><nd ref='3'/><nd ref='18'/><nd ref='19'/><tag k="highway" v="residential"/><tag k="name" v="Улица Мира"/><tag k="name:en" v="Peace Street"/></way>
+  <way id='110'><nd ref='18'/><nd ref='21'/><tag k="highway" v="residential"/><tag k="name" v="山道"/><tag k="ref" v="K 9"/></way>
+  <way id='111'><nd ref='19'/><nd ref='22'/><tag k="highway" v="residential"/><tag k="name" v="海辺"/></way>
+  <way id='112'><nd ref='1'/><nd ref='24'/><tag k="highway" v="proposed"/><tag k="proposed" v="residential"/><tag k="name" v="Dream Avenue"/></way>
+  <way id='113'><nd ref='1'/><nd ref='25'/><tag k="highway" v="residential"/><tag k="construction" v="yes"/><tag k="name" v="Mud Road"/></way>
+  <way id='114'><nd ref='2'/><nd ref='26'/><tag k="highway" v="residential"/><tag k="abandoned" v="yes"/><tag k="name" v="Ghost Road"/></way>
+  <way id='115'><nd ref='2'/><nd ref='28'/><nd ref='29'/><tag k="highway" v="service"/><tag k="service" v="driveway"/><tag k="access" v="private"/></way>
+  <way id='116'><nd ref='30'/><nd ref='31'/><nd ref='32'/><tag k="highway" v="footway"/></way>
+  <way id='117'><nd ref='33'/><nd ref='34'/><tag k="highway" v="footway"/></way>
+  <way id='118'><nd ref='35'/><nd ref='36'/><nd ref='36'/><nd ref='37'/><tag k="highway" v="residential"/><tag k="name" v="Twin Road"/></way>
+  <way id='119'><nd ref='38'/><nd ref='39'/><tag k="highway" v="trunk"/><tag k="motorroad" v="yes"/><tag k="name" v="Fast Road"/></way>
+  <way id='120'><nd ref='40'/><nd ref='41'/><nd ref='42'/><nd ref='43'/><nd ref='40'/><tag k="highway" v="pedestrian"/><tag k="area" v="yes"/><tag k="name" v="Fair Square"/></way>
+  <way id='121'><nd ref='44'/><nd ref='45'/><nd ref='46'/><nd ref='47'/><nd ref='44'/></way>
+  <way id='122'><nd ref='48'/><nd ref='49'/><nd ref='50'/><nd ref='51'/></way>
+  <way id='123'><nd ref='52'/><nd ref='53'/><nd ref='54'/><nd ref='55'/><nd ref='56'/></way>
+  <way id='124'><nd ref='57'/><nd ref='58'/><nd ref='59'/></way>
+  <way id='101'><nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/><tag k="highway" v="residential"/><tag k="name" v="High  Street"/></way>
+  <relation id='900'><member type='way' ref='121' role='outer'/><tag k="type" v="multipolygon"/><tag k="natural" v="wood"/><tag k="name" v="Bow Wood"/></relation>
+  <relation id='901'><member type='way' ref='122' role='outer'/><member type='way' ref='7777' role='outer'/><tag k="type" v="multipolygon"/><tag k="natural" v="water"/><tag k="name" v="Half Lake"/></relation>
+  <relation id='902'><member type='way' ref='123' role='outer'/><tag k="type" v="multipolygon"/><tag k="landuse" v="forest"/><tag k="name" v="Gap Wood"/></relation>
+  <relation id='903'><member type='way' ref='124' role='outer'/><member type='way' ref='7778' role='outer'/><tag k="type" v="multipolygon"/><tag k="landuse" v="forest"/><tag k="name" v="Nowhere Wood"/></relation>
+  <relation id='904'><member type='way' ref='101' role='from'/><member type='node' ref='4242' role='via'/><member type='way' ref='7779' role='to'/><tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/></relation>
+</osm>

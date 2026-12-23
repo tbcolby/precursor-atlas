@@ -54,7 +54,7 @@ fn a_zip_code_becomes_a_map() {
 
 #[test]
 fn far_out_it_asks_for_less() {
-    let cut = Cut { lat: 41.8, lon: -71.4, km: 8.0 };
+    let cut = Cut { lat: 51.5, lon: -0.12, km: 8.0 };
     let (near, far) = (question(&cut, true), question(&cut, false));
     assert!(near.contains("way[building]") && near.contains("addr:housenumber"));
     assert!(!far.contains("building") && !far.contains("housenumber") && far.contains("way[highway]"));
@@ -84,7 +84,7 @@ fn what_goes_wrong_is_said_in_words() {
     let e = make(&Web { curl: "/no/such/curl".into() }, &zip, 1.0, &mut |_| {}).unwrap_err();
     assert!(e.contains("needs the program curl"), "{e}");
     assert!(make(&Web::default(), &zip, 11.0, &mut |_| {}).is_err());
-    for no in ["", "1234", "123456", "02903; rm", "$(id)", "a,b", "91,0", "nan,nan", "--help"] {
+    for no in ["", "1234", "123456", "12345; rm", "$(id)", "a,b", "91,0", "nan,nan", "--help"] {
         assert!(Place::parse(no).is_err(), "{no}");
     }
 }

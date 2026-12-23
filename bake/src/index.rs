@@ -73,7 +73,7 @@ pub fn build(world: &World) -> Index {
     world.houses.iter().enumerate().for_each(|(i, h)| houses[h.way].push(i));
     for ((name, town), ways) in streets {
         let at = out.records.len() as u32;
-        let longest = ways.iter().copied().max_by_key(|&w| world.ways[w].nodes.len()).unwrap_or(ways[0]);
+        let longest = ways.iter().copied().max_by_key(|&w| (world.ways[w].beside.is_none(), world.ways[w].nodes.len())).unwrap_or(ways[0]);
         let nodes = &world.ways[longest].nodes;
         let mid = world.nodes[nodes[nodes.len() / 2] as usize];
         let rank = 255 - ways.iter().map(|&w| world.ways[w].road as u8).min().unwrap_or(7);

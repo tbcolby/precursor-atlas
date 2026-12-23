@@ -18,6 +18,10 @@ pub struct Way {
     pub bridge: bool,
     /// `Mode::bit` of all who may use it.
     pub access: u8,
+    /// The street whose pavement this is. It has its name from there.
+    pub beside: Option<usize>,
+    /// Not worth drawing from further off: a drive, a pavement, a lane between parked cars.
+    pub minor: bool,
 }
 
 pub struct Area {

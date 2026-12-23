@@ -229,7 +229,12 @@ impl Artist {
         }
         if shift >= 3 && self.cover(map, view, q, part::TOWN) {
             // Upright ruling; the streets are cut out of it below.
-            let every = if shift >= 5 { 2 } else { 3 };
+            // From near by the streets have rims, and a light tone is enough.
+            let every = match shift {
+                3 => 8,
+                4 => 3,
+                _ => 2,
+            };
             let ruled: Vec<u32> = (0..c.stride() as i32).map(|i| (0..32).filter(|b| (corner.0 + i * 32 + b).rem_euclid(every) == 0).fold(0, |m, b| m | 1 << b)).collect();
             self.through(c, |_, out, m, i| *out = *out & !m | ruled[i as usize] & m);
         }
@@ -435,6 +440,10 @@ impl Artist {
             let Some(tile) = map.tile(l, col, r) else { continue };
             let (dots, pieces) = (&mut self.dots, &mut self.pieces);
             each_line(tile_part(&tile.bytes, part::ROAD), tile.origin, q, &mut self.points, |class, name, p| {
+                // Pavements and drives only from close by.
+                if class & 64 != 0 && view.shift > 1 {
+                    return;
+                }
                 let from = dots.len();
                 let (mut lo, mut hi) = ((i16::MAX, i16::MAX), (i16::MIN, i16::MIN));
                 for &p in p {

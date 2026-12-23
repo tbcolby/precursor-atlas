@@ -23,7 +23,7 @@ impl Place {
         let at = s.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?)));
         match at {
             Some((lat, lon)) if lat.abs() <= 85.0 && lon.abs() <= 180.0 => Ok(Self::At(lat, lon)),
-            _ => Err("A place is a zip code of five digits, or a latitude and longitude like 41.82,-71.41.".into()),
+            _ => Err("A place is a zip code of five digits, or a latitude and longitude like 51.5,-0.12.".into()),
         }
     }
 }

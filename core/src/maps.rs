@@ -218,7 +218,7 @@ impl Atlas {
                 } else if code.len() < FIELDS[1].1 {
                     Some((1, "The code has 16 signs. atlas-send shows it."))
                 } else if !place.trim().is_empty() && !is_place(place) {
-                    Some((2, "A zip code has five digits. A place can also be like 41.82,-71.41"))
+                    Some((2, "A zip code has five digits. A place can also be like 51.5,-0.12"))
                 } else if quarter_miles.is_none() {
                     Some((3, "Miles go from 0.25 to 10, in quarters: 0.5, 1, 2.25"))
                 } else {
@@ -412,5 +412,5 @@ fn miles_and_places() {
     for (t, q) in [("1", Some(4)), ("0.25", Some(1)), (".5", Some(2)), ("10", Some(40)), ("2.75", Some(11)), ("0", None), ("11", None), ("1.3", None), ("", None), ("-1", None), ("99999999999", None)] {
         assert_eq!(quarters(t), q, "{t}");
     }
-    assert!(is_place("02903") && is_place("41.82, -71.41") && !is_place("0290") && !is_place("a,b") && !is_place("1.2.3,4"));
+    assert!(is_place("12345") && is_place("51.5, -0.12") && !is_place("1234") && !is_place("a,b") && !is_place("1.2.3,4"));
 }

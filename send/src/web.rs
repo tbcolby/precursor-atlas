@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// Both services ask programs to say what they are.
-const NAME: &str = "atlas-send/0.3 (offline map maker)";
+const NAME: &str = "atlas-send/0.4 (offline map maker)";
 const LARGEST: u64 = 400 << 20;
 
 pub struct Web {

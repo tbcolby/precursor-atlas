@@ -48,13 +48,13 @@ On a computer on the same network, with Rust and `curl`:
 
 ```bash
 cd send
-cargo run --release -- --zip 02903 --miles 1 --lan    # look up, fetch, make, offer
-cargo run --release -- --at 41.82,-71.41 --lan        # any place, 1 mile each way
+cargo run --release -- --zip 12345 --miles 1 --lan    # look up, fetch, make, offer
+cargo run --release -- --at 51.5,-0.12 --lan          # any place, 1 mile each way
 cargo run --release -- town.map --lan                 # a map you made yourself
 cargo run --release -- --lan                          # wait for a zip code typed on the Precursor
 ```
 
-It shows an address and a code. On the Precursor: F1, Maps, Get a map from your computer, and type both. With a zip code (or `41.82,-71.41`) and miles in the lines below, the computer makes that map first. Miles go from 0.25 to 10 each way. Past 3 miles, buildings and house numbers are left out.
+It shows an address and a code. On the Precursor: F1, Maps, Get a map from your computer, and type both. With a zip code (or `51.5,-0.12`) and miles in the lines below, the computer makes that map first. Miles go from 0.25 to 10 each way. Past 3 miles, buildings and house numbers are left out.
 
 **Who learns what.** The zip code goes to api.zippopotam.us, and the square around it to overpass-api.de, a server of OpenStreetMap. Both see your network's address. Nothing else is sent, and nothing at all until you ask for a place. With a file you made yourself nobody is asked. Without `--lan` only the same computer can reach the program. The map crosses your network encrypted. How, and how it is stored: [MAPFILE.md](MAPFILE.md).
 
@@ -69,7 +69,7 @@ cargo run --release --bin bake -- region.osm.pbf town.map "Name of the map" --ar
 
 It keeps a square, `--km` each way from the place. Without `--around` it takes the whole file, up to 600,000 streets and shapes. A map over 20 MB still gets made, but it tells you, and suggests a smaller distance.
 
-It reads roads, water, coast, woods, parks, buildings, rails, places, house numbers, one way streets and forbidden turns. Maps made from it say so on the page "About this map", as its licence asks. [MAPFILE.md](MAPFILE.md) describes the file.
+It reads roads, water, coast, woods, parks, buildings, rails, places, house numbers, one way streets and forbidden turns. It copes with real data: names in other letters (it takes the English or international name, or the road's number), pavements without a name, roads not built yet, private drives, paths that stop short of the street, outlines with gaps. Maps made from it say so on the page "About this map", as its licence asks. [MAPFILE.md](MAPFILE.md) describes the file.
 
 To try things out:
 
@@ -89,6 +89,7 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - The app takes 285 KB of heap at its worst moment on the big island, while the way across it is worked out included (counted on a 64-bit computer).
 - The same data as `.osm` and `.osm.pbf` gives the same map to the byte; the packed test files are written by a separate program. A part of a map has the same ground under it as the whole, point by point. 13,000 broken files are refused or read, and never stop the program.
 - The program `atlas-send` itself, over a real connection on one computer: a zip code asked for from the other end becomes a map there. A stand-in for `curl` gives the answers, good and bad. Copies broken off at every step, damaged storage, wrong codes and changed bytes.
+- `bake/fixtures/mess.osm`: what goes wrong in real data, once each, and a wood of 200,000 points with 300 clearings.
 - Random keys on every page, damaged maps, storage that stops answering, damaged and future saves.
 
 On a computer a step of the map takes about 15 million instructions and some 4,000 rectangles, from which we guess half a second on the device. That is a guess until someone tries it.
@@ -98,8 +99,8 @@ On a computer a step of the map takes about 15 million instructions and some 4,0
 - Storing and fetching maps on the device has been compiled and its parts tested on a computer, but it never ran on Xous. How fast the PDDB writes megabytes, nobody has measured. Zip codes are those of the United States.
 - A page in a browser can't call a computer; there, maps come from the page's own button.
 - Times are guesses from the kind of road. No hills, no traffic, no timetables. On foot and by bike, quiet streets count as a little shorter than busy ones, so the way isn't always the shortest.
-- Turns that are forbidden by way of a whole street, not a corner, are not known. Nor are rules that hold only at certain hours.
-- The search knows letters with European accents. Other scripts can be neither typed nor shown.
+- Turns that are forbidden by way of a whole street, not a corner, are not known. Nor are rules that hold only at certain hours, gates and bollards. A street for residents only counts as open.
+- The search knows letters with European accents. Other scripts can be neither typed nor shown: what has no other name and no number there stays without one.
 - `.osm` files are read into the computer's memory whole; `.osm.pbf` files aren't. Blocks packed with anything but zlib must be repacked first, and the tool says how.
 - A square at sea with no coast in it comes out as land: the file says nowhere that it is water. So does one across the 180th meridian lose its far side.
 

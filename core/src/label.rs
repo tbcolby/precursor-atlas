@@ -207,8 +207,8 @@ impl Artist {
     fn streets(&mut self, map: &mut Map, view: &View, c: &mut Canvas, area: &Rect, tell: &mut Option<&mut Vec<Placed>>) {
         let least = match view.shift {
             0 | 1 => Road::Ferry,
-            2 => Road::Street,
-            3 | 4 => Road::Second,
+            2 | 3 => Road::Street,
+            4 => Road::Second,
             5 => Road::Main,
             _ => return,
         };

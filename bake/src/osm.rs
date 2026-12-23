@@ -11,6 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use atlas_core::canvas::P;
+use atlas_core::font::knows;
 use atlas_core::format::{part, Kind, Mode, Road, SCALES};
 
 use crate::feed::*;
@@ -40,8 +41,41 @@ struct Relation {
 
 fn tag<'a>(t: &'a Tags, k: &'static str) -> &'a str { t.get(k) }
 
+/// Not there any more, or not yet.
+fn gone(t: &Tags) -> bool { ["abandoned", "construction", "disused", "proposed"].into_iter().any(|k| !matches!(tag(t, k), "" | "no")) }
+
+/// What to call it on a device that has only Latin letters. The name itself if they
+/// can write it; else what it is called in English or abroad, else its number, else
+/// the words of it that can be written.
+fn called(t: &Tags) -> String {
+    let tidy = |s: &str| s.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let fine = |s: &str| s.chars().all(knows) && s.chars().any(char::is_alphanumeric);
+    let name = tidy(tag(t, "name"));
+    let number = tidy(&tag(t, "ref").replace(';', " / "));
+    if name.is_empty() {
+        return if fine(&number) { number } else { String::new() };
+    }
+    if fine(&name) {
+        return name;
+    }
+    for k in ["name:en", "int_name", "loc_name"] {
+        let other = tidy(tag(t, k));
+        if fine(&other) {
+            return other;
+        }
+    }
+    if fine(&number) {
+        return number;
+    }
+    let left = name.split(' ').filter(|w| fine(w)).collect::<Vec<_>>().join(" ");
+    if left.chars().filter(|c| c.is_alphabetic()).count() > 2 { left } else { String::new() }
+}
+
 /// Class, and who may use it if nothing else is said.
 fn road(t: &Tags) -> Option<(Road, u8)> {
+    if gone(t) {
+        return None;
+    }
     const ALL: u8 = 7;
     let (foot, bike, car) = (Mode::Foot.bit(), Mode::Bike.bit(), Mode::Car.bit());
     if tag(t, "route") == "ferry" {
@@ -66,7 +100,8 @@ fn road(t: &Tags) -> Option<(Road, u8)> {
 
 /// The general word first, then the ones for each way to travel.
 fn access(t: &Tags, usual: u8) -> u8 {
-    let mut may = usual;
+    // On a fast road for cars only, whatever its class.
+    let mut may = if tag(t, "motorroad") == "yes" { usual & Mode::Car.bit() } else { usual };
     let mut say = |key: &'static str, bits: u8| match tag(t, key) {
         "" => {}
         "no" | "private" | "use_sidepath" | "agricultural" | "forestry" | "delivery" | "military" => may &= !bits,
@@ -86,6 +121,9 @@ fn access(t: &Tags, usual: u8) -> u8 {
 
 fn thing(t: &Tags) -> Option<(Kind, u8)> {
     use Kind::*;
+    if gone(t) {
+        return None;
+    }
     let people = tag(t, "population").parse::<u32>().unwrap_or(0);
     let more = |base: u8| base + (32 - people.leading_zeros()).min(24) as u8;
     let found = match tag(t, "place") {
@@ -195,6 +233,46 @@ fn join(pieces: Vec<Vec<i64>>, turn: bool) -> (Vec<Vec<i64>>, Vec<Vec<i64>>) {
         if line.len() > 3 && line[0] == line[line.len() - 1] { closed.push(line) } else { open.push(line) }
     }
     (closed, open)
+}
+
+/// A shape whose line has a gap. Where it runs off the map it is led back round the
+/// edge, the shorter way: what is missing lies out there. A small gap on the map is
+/// closed; with a large one nobody knows where the shape is, and it is left out.
+fn mend(line: &[P], min: P, max: P) -> Vec<Vec<P>> {
+    let last = (max.0 - 1, max.1 - 1);
+    let on_edge = |p: P| p.0 <= min.0 || p.1 <= min.1 || p.0 >= last.0 || p.1 >= last.1;
+    let (w, h) = ((last.0 - min.0) as i64, (last.1 - min.1) as i64);
+    let all = 2 * (w + h);
+    let round = |p: P| match p {
+        (x, y) if y <= min.1 => (x - min.0) as i64,
+        (x, y) if x >= last.0 => w + (y - min.1) as i64,
+        (x, y) if y >= last.1 => w + h + (last.0 - x) as i64,
+        (_, y) => 2 * w + h + (last.1 - y) as i64,
+    };
+    let corners = [(0, min), (w, (last.0, min.1)), (w + h, last), (2 * w + h, (min.0, last.1))];
+    let mut out = Vec::new();
+    for mut piece in cut_line(line, min, last) {
+        let (a, b) = (piece[0], piece[piece.len() - 1]);
+        if on_edge(a) && on_edge(b) {
+            // From the end back to the beginning.
+            let (from, to) = (round(b), round(a));
+            let right = (to - from).rem_euclid(all);
+            let clockwise = right * 2 <= all;
+            let far = if clockwise { right } else { all - right };
+            let mut turns: Vec<(i64, P)> = corners.iter().map(|&(r, p)| (if clockwise { r - from } else { from - r }.rem_euclid(all), p)).filter(|c| c.0 > 0 && c.0 < far).collect();
+            turns.sort_unstable();
+            piece.extend(turns.into_iter().map(|t| t.1));
+        } else {
+            let long: f64 = piece.windows(2).map(|p| atlas_core::canvas::distance(p[0], p[1]) as f64).sum();
+            if on_edge(a) != on_edge(b) || atlas_core::canvas::distance(a, b) as f64 * 5.0 > long {
+                continue;
+            }
+        }
+        if piece.len() > 2 {
+            out.push(piece);
+        }
+    }
+    out
 }
 
 /// The sea lies to the right of a coastline. Closed ones are islands (or a sea in
@@ -444,7 +522,8 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
     // A shape round the whole frame may be made of ways that each lie beside it.
     let touches = |r: &Relation| r.members.iter().filter_map(|m| asked.get(&m.id)).fold(0xFF, |a, s| a & s) == 0;
     relations.retain(|r| tag(&r.tags, "type") == "restriction" || touches(r));
-    let kept: std::collections::HashSet<i64> = ways.iter().map(|w| w.id).collect();
+    let mut kept: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    ways.retain(|w| kept.insert(w.id));
     let mut more: std::collections::HashSet<i64> = std::collections::HashSet::new();
     for r in relations.iter().filter(|r| tag(&r.tags, "type") == "multipolygon") {
         more.extend(r.members.iter().filter(|m| m.sort == Sort::Way && !kept.contains(&m.id)).map(|m| m.id));
@@ -464,13 +543,15 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
     ids.dedup();
     let mut places = vec![None; ids.len()];
     let mut points = Vec::new();
+    // Files put together from several say some things twice.
+    let mut told = std::collections::HashSet::new();
     feed.pass(NODES, &mut |i| {
         if let Item::Node { id, lon, lat, tags } = i {
             let at = frame.place(lon, lat);
             if let Ok(i) = ids.binary_search(&id) {
                 places[i] = Some(at);
             }
-            if frame.holds(at) && matters(&tags) {
+            if frame.holds(at) && matters(&tags) && told.insert(id) {
                 points.push((at, tags));
             }
         }
@@ -567,19 +648,21 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
     let mut street: HashMap<i64, std::ops::Range<usize>> = HashMap::new();
     let mut coast: Vec<Vec<i64>> = Vec::new();
     let mut houses: Vec<(String, u32, P)> = Vec::new();
+    // What the file calls each street, for the house numbers.
+    let mut own: Vec<String> = Vec::new();
     let mut put_house = |t: &Tags, at: P| {
         let digits: String = tag(t, "addr:housenumber").chars().take_while(|c| c.is_ascii_digit()).collect();
         if let (false, Ok(n)) = (tag(t, "addr:street").is_empty(), digits.parse::<u32>()) {
             if n > 0 && n < 100_000 && raw.frame.holds(at) {
-                houses.push((tag(t, "addr:street").into(), n, at));
+                houses.push((tag(t, "addr:street").trim().to_lowercase(), n, at));
             }
         }
     };
     let put_thing = |t: &Tags, at: P, world: &mut World| {
         if let Some((kind, rank)) = thing(t).filter(|_| raw.frame.holds(at)) {
-            let name = tag(t, "name");
+            let name = called(t);
             if !name.is_empty() || kind == Kind::Hill || !kind.is_settled() && !kind.is_nature() {
-                world.things.push(Thing { kind, rank, name: name.into(), at, town: None });
+                world.things.push(Thing { kind, rank, name, at, town: None });
             }
         }
     };
@@ -590,10 +673,11 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
             return;
         }
         let size = rings.iter().map(|r| area2(r).unsigned_abs() / 2).max().unwrap_or(0);
-        if kind != Kind::Other && !tag(t, "name").is_empty() && size > 4000 {
+        let name = if kind == Kind::Other { String::new() } else { called(t) };
+        if !name.is_empty() && size > 4000 {
             let rank = ((size as f64).sqrt() / 40.0).clamp(1.0, 255.0) as u8;
             let at = middle(&rings[0]);
-            world.things.push(Thing { kind, rank, name: tag(t, "name").into(), at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None });
+            world.things.push(Thing { kind, rank, name, at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None });
         }
         world.areas.push(Area { part, rings });
     };
@@ -613,7 +697,14 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
             coast.push(known);
             continue;
         }
-        if let Some((road, usual)) = road(t).filter(|_| tag(t, "area") != "yes") {
+        if let Some((road, usual)) = road(t) {
+            // A square to walk on: at least round its edge.
+            let square = tag(t, "area") == "yes";
+            if square && (!ring || usual & Mode::Foot.bit() == 0) {
+                continue;
+            }
+            let (road, usual) = if square { (Road::Path, Mode::Foot.bit()) } else { (road, usual) };
+            let minor = matches!(tag(t, "footway"), "sidewalk" | "crossing" | "access_aisle" | "traffic_island") || matches!(tag(t, "service"), "driveway" | "parking_aisle" | "drive-through");
             let allowed = access(t, usual);
             let round = matches!(tag(t, "junction"), "roundabout" | "circular");
             let one = match tag(t, "oneway") {
@@ -623,7 +714,7 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
                 _ => round || road == Road::Motorway,
             };
             let both = tag(t, "oneway:bicycle") == "no" || tag(t, "cycleway").starts_with("opposite");
-            let name = if tag(t, "name").is_empty() { tag(t, "ref") } else { tag(t, "name") };
+            let name = called(t);
             let bridge = !matches!(tag(t, "bridge"), "" | "no");
             let first = world.ways.len();
             for piece in on_map(&raw, &w.nodes) {
@@ -643,7 +734,8 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
                 if matches!(tag(t, "oneway"), "-1" | "reverse") {
                     nodes.reverse();
                 }
-                world.ways.push(Way { nodes, road, name: name.into(), town: None, one_way: one, bike_both: both, roundabout: round, bridge, access: allowed });
+                world.ways.push(Way { nodes, road, name: name.clone(), town: None, one_way: one, bike_both: both, roundabout: round, bridge, access: allowed, beside: None, minor });
+                own.push(tag(t, "name").trim().to_lowercase());
             }
             street.insert(w.id, first..world.ways.len());
             continue;
@@ -652,7 +744,7 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
             ("rail" | "light_rail" | "tram" | "narrow_gauge", ..) if tag(t, "tunnel") != "yes" => world.lines.push(Line { part: part::RAIL, wide: 0, name: String::new(), points: line.clone() }),
             (_, kind @ ("river" | "canal" | "stream"), _) => {
                 let wide = tag(t, "width").parse::<f64>().unwrap_or(if kind == "stream" { 2.0 } else { 12.0 });
-                world.lines.push(Line { part: part::STREAM, wide: wide.clamp(1.0, 255.0) as u8, name: tag(t, "name").into(), points: line.clone() });
+                world.lines.push(Line { part: part::STREAM, wide: wide.clamp(1.0, 255.0) as u8, name: called(t), points: line.clone() });
             }
             (_, _, "pier" | "breakwater") => world.lines.push(Line { part: part::PIER, wide: 0, name: String::new(), points: line.clone() }),
             _ => {}
@@ -668,7 +760,9 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
         match tag(t, "type") {
             "multipolygon" => {
                 let pieces: Vec<Vec<i64>> = r.members.iter().filter(|m| m.sort == Sort::Way).filter_map(|m| by_id.get(&m.id)).map(|&w| raw.ways[w].nodes.clone()).collect();
-                let rings: Vec<Vec<P>> = join(pieces, true).0.iter().map(|n| points(&n[1..])).filter(|r| r.len() > 2).collect();
+                let (closed, open) = join(pieces, true);
+                let mut rings: Vec<Vec<P>> = closed.iter().map(|n| points(&n[1..])).filter(|r| r.len() > 2).collect();
+                rings.extend(open.iter().flat_map(|n| mend(&points(n), min, max)));
                 if !rings.is_empty() {
                     ground(&rings, t, &mut world);
                     put_thing(t, middle(&rings[0]), &mut world);
@@ -695,10 +789,16 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
     if !sea.is_empty() {
         world.areas.push(Area { part: part::WATER, rings: sea });
     }
+    crate::tidy::tidy(&mut world);
     towns(&mut world);
+    for i in 0..world.ways.len() {
+        if let Some(j) = world.ways[i].beside {
+            world.ways[i].town = world.ways[j].town;
+        }
+    }
     // A number goes to the street of that name that is nearest.
     let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
-    world.ways.iter().enumerate().for_each(|(i, w)| named.entry(w.name.as_str()).or_default().push(i));
+    own.iter().enumerate().for_each(|(i, name)| named.entry(name.as_str()).or_default().push(i));
     let far = |i: usize, at: P| world.ways[i].nodes.iter().map(|&n| world.nodes[n as usize]).map(|p| (p.0 as i64 - at.0 as i64).pow(2) + (p.1 as i64 - at.1 as i64).pow(2)).min();
     let list: Vec<House> = houses.into_iter().filter_map(|(name, number, at)| {
         let way = named.get(name.as_str())?.iter().copied().min_by_key(|&i| far(i, at))?;
