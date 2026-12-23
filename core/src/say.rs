@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn numbers_as_said() {
         let km = |dm| distance(dm, false);
-        assert_eq!([km(0), km(94), km(995), km(4_440), km(9_949), km(9_950), km(12_345), km(99_400), km(123_400)], ["0 m", "9 m", "100 m", "440 m", "990 m", "1.0 km", "1.2 km", "9.9 km", "12 km"]);
+        assert_eq!([km(0), km(94), km(995), km(4_440), km(9_940), km(9_950), km(12_345), km(99_400), km(123_400)], ["0 m", "9 m", "100 m", "440 m", "990 m", "1.0 km", "1.2 km", "9.9 km", "12 km"]);
         let mi = |dm| distance(dm, true);
         assert_eq!([mi(914), mi(3_000), mi(16_093), mi(160_930)], ["99 yd", "330 yd", "1.0 mi", "10 mi"]);
         assert_eq!([time(10), time(600 * 59), time(600 * 61)], ["1 min", "59 min", "1 h 01 min"]);

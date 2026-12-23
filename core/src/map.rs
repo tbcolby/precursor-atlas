@@ -31,9 +31,9 @@ impl Source for &'static [u8] {
 
 const PAGE: usize = 4096;
 /// Pages kept for search, routes and tables: 40 KB.
-const PAGES: usize = 10;
+const PAGES: usize = 8;
 /// Bytes of tiles kept. A screen in the middle of a town needs about this much.
-const TILE_BYTES: usize = 64 * 1024;
+const TILE_BYTES: usize = 48 * 1024;
 
 struct Page {
     number: u32,
@@ -195,9 +195,12 @@ impl Map {
         self.pages.last().map(|p| &p.bytes[..])
     }
 
+    /// Let go of the pictures of the ground: they are read again when they are needed.
+    pub fn forget_tiles(&mut self) { self.tiles = Vec::new(); }
+
     /// Let go of what is kept.
     pub fn forget(&mut self) {
-        self.pages.clear();
-        self.tiles.clear();
+        self.pages = Vec::new();
+        self.tiles = Vec::new();
     }
 }

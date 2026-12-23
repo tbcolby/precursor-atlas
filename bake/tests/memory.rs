@@ -1,0 +1,81 @@
+//! How much memory the whole app takes on the big island, at the worst moment.
+
+mod common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+use atlas_core::atlas::Atlas;
+use precursor_appkit_core::keys::Key;
+
+struct Counting;
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        MOST.fetch_max(NOW.fetch_add(l.size(), SeqCst) + l.size(), SeqCst);
+        System.alloc(l)
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        NOW.fetch_sub(l.size(), SeqCst);
+        System.dealloc(p, l)
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+#[test]
+fn under_300_kb() {
+    let big = common::big();
+    let map = common::open(big.bytes);
+    // The two named streets that are furthest apart, among a few hundred.
+    let named: Vec<_> = big.world.houses.iter().step_by(97).map(|h| (h.number, &big.world.ways[h.way].name, h.at)).filter(|h| !h.1.is_empty()).collect();
+    let low = named.iter().min_by_key(|h| h.2 .0 as i64 + h.2 .1 as i64).unwrap();
+    let high = named.iter().max_by_key(|h| h.2 .0 as i64 + h.2 .1 as i64).unwrap();
+    let base = NOW.load(SeqCst);
+    let mut worst = (0, String::new());
+    let mut a = Atlas::new(336, 503, Some(map));
+    let mut go = |a: &mut Atlas, what: &str, keys: &[Key]| {
+        MOST.store(NOW.load(SeqCst), SeqCst);
+        let before = a.reads();
+        for k in keys {
+            a.on_key(*k);
+            a.draw(|_, _| {});
+        }
+        let used = MOST.load(SeqCst) - base;
+        let r = a.reads();
+        println!("{what:28} {:4} KB at most, {:3} KB kept, {} tiles, {} pages, {} KB read", used / 1024, (NOW.load(SeqCst) - base) / 1024, r.tiles - before.tiles, r.pages - before.pages, (r.bytes - before.bytes) / 1024);
+        if used > worst.0 {
+            worst = (used, what.into());
+        }
+    };
+    let text = |s: String| -> Vec<Key> { s.chars().map(Key::Char).collect() };
+    go(&mut a, "opening", &[Key::Enter]);
+    go(&mut a, "ten steps of panning", &[Key::Right; 10]);
+    for z in 0..10 {
+        go(&mut a, &format!("zoom {z}, there and back"), &[Key::Char('-'), Key::Left, Key::Down, Key::Right]);
+    }
+    go(&mut a, "nearest", &[Key::Char('+'); 10]);
+    go(&mut a, "typing a name", &text("saint".into()));
+    go(&mut a, "a wrong letter", &text("x".into()));
+    go(&mut a, "two common words", &[vec![Key::F(2)], text("s l".into())].concat());
+    go(&mut a, "one end of the island", &[vec![Key::F(2)], text(format!("{} {}", low.0, low.1)), vec![Key::Enter]].concat());
+    // Whichever of the same name comes first: say where it starts by its place.
+    go(&mut a, "a way from here", &[Key::Down, Key::Enter]);
+    go(&mut a, "the other end", &text(format!("{} {}", high.0, high.1)));
+    let mut far = 0;
+    // Of streets with one name, the one that is furthest from here.
+    go(&mut a, "down the list", &[Key::Down; 12]);
+    go(&mut a, "the way across", &[Key::Enter]);
+    if let Some(j) = a.to_saved().journey {
+        far = atlas_core::canvas::distance(j.from.at, j.to.at);
+    }
+    go(&mut a, "all the turns", &[Key::Char('t'), Key::Down, Key::Right, Key::Right]);
+    go(&mut a, "walking", &[Key::Enter, Key::Enter, Key::Enter, Key::Enter]);
+    println!("the way was {} km as the crow flies; the most was {} KB, for {}", far / 2000, worst.0 / 1024, worst.1);
+    assert!(far > 20_000, "not much of a way: {far}");
+    assert!(worst.0 < 300 * 1024, "{} bytes for {}", worst.0, worst.1);
+}

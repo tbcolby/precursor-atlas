@@ -264,34 +264,37 @@ impl Artist {
         }
         let corner = view.corner();
         // How near the shore: the land grown a few dots into the water.
-        let water = self.mask.clone();
+        let water = self.mask.bits.clone();
         self.mask.bits.iter_mut().for_each(|b| *b = !*b);
         let n = self.mask.stride();
-        let mut bands: [Vec<u32>; 3] = Default::default();
-        for step in 1..=13 {
-            self.mask.spread(&mut self.row);
-            if let Some(i) = [1, 5, 13].iter().position(|s| *s == step) {
-                bands[i] = self.mask.bits.clone();
+        for step in 0..=13 {
+            if step > 0 {
+                self.mask.spread(&mut self.row);
             }
-        }
-        for y in 0..c.h {
-            let at = (y + MARGIN) as usize * n;
-            let v = (y + corner.1).rem_euclid(8);
-            let row = c.row_mut(y);
-            for i in 0..row.len() {
-                let pick = |b: &[u32]| b[at + i] >> MARGIN | b.get(at + i + 1).filter(|_| i + 1 < n).copied().unwrap_or(0) << (32 - MARGIN);
-                let w = pick(&water.bits);
-                if w == 0 {
+            // Every other line stops short of open water, and the space between stays clear.
+            let lines: u8 = match step {
+                0 => 0b0000_0001,
+                1 => 0b1111_1111,
+                5 => 0b0100_0100,
+                13 => 0b0001_0000,
+                _ => continue,
+            };
+            for y in 0..c.h {
+                let ruled = lines >> (y + corner.1).rem_euclid(8) & 1 == 1;
+                if !ruled && step > 0 {
                     continue;
                 }
-                // Every other line stops short, and the space between stays clear.
-                let ruled = match v {
-                    0 => !0,
-                    4 => pick(&bands[2]),
-                    2 | 6 => pick(&bands[1]),
-                    _ => 0,
-                };
-                row[i] = row[i] & !w | w & (pick(&bands[0]) | ruled);
+                let at = (y + MARGIN) as usize * n;
+                let row = c.row_mut(y);
+                for i in 0..row.len() {
+                    let pick = |b: &[u32]| b[at + i] >> MARGIN | b.get(at + i + 1).filter(|_| i + 1 < n).copied().unwrap_or(0) << (32 - MARGIN);
+                    let w = pick(&water);
+                    if step == 0 {
+                        row[i] = if ruled { row[i] | w } else { row[i] & !w };
+                    } else if w != 0 {
+                        row[i] |= w & pick(&self.mask.bits);
+                    }
+                }
             }
         }
         // Nothing beyond the right edge.

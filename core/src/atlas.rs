@@ -511,6 +511,8 @@ impl Atlas {
     pub(crate) fn streets_only(&self) -> bool { matches!(self.aim, Aim::Here { .. }) }
 
     fn look(&mut self) {
+        // The search needs the room more.
+        self.map.forget_tiles();
         let streets = self.streets_only();
         self.found = search::find(&mut self.map, &self.typed, self.centre, HITS, |k| !streets || k == Kind::Street);
     }
@@ -682,7 +684,7 @@ impl Atlas {
 
     fn travel(&mut self, from: Place, to: Place) -> Result<(), String> {
         // Pictures of the map can be read again; a search needs the room.
-        self.map.forget();
+        self.map.forget_tiles();
         let m = self.mode;
         let may = |e: &Edge| e.open_to(m, false) || e.open_to(m, true);
         let a = route::nearest(&mut self.map, from.at, REACH, may).ok_or("There is no street near the start")?;

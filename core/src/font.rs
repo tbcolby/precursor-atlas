@@ -64,7 +64,7 @@ enum Mark {
 /// The plain letter under an accent. Search uses it too, so that "cafe" finds "café".
 fn plain(c: char) -> (char, Mark) {
     const LETTERS: &str = "ÀAgÁAaÂAhÃAtÄAdÅAoÇCcÈEgÉEaÊEhËEdÌIgÍIaÎIhÏIdÑNtÒOgÓOaÔOhÕOtÖOdØOsÙUgÚUaÛUhÜUdÝYa\
-        àagáaaâahãatäadåaoçccèegéeaêehëedìigíiaîihïidñntòogóoaôohõotöodøosùuguúuaûuhüudýyaÿyd\
+        àagáaaâahãatäadåaoçccèegéeaêehëedìigíiaîihïidñntòogóoaôohõotöodøosùugúuaûuhüudýyaÿyd\
         ŠSvšsvŽZvžzvČCvčcvŘRvřrvĚEvěevŇNvňnvĆCaćcaŃNańnaŚSaśsaŹZaźzaŞScşscĄAcąacĘEcęecŁLsłls";
     if c.is_ascii() {
         return (c, Mark::None);
@@ -408,6 +408,9 @@ mod tests {
     fn accents_fold_away() {
         let f = |s: &str| s.chars().flat_map(fold).collect::<alloc::string::String>();
         assert_eq!(f("Café Ærø Straße Łódź"), "cafe aero strasse lodz");
+        // Each accented letter goes with its own plain one.
+        assert_eq!(f("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝŠŽČŘĚŇĆŃŚŹŞĄĘŁ"), "aaaaaaceeeeiiiinoooooouuuuyszcrencnszsael");
+        assert_eq!(f("àáâãäåçèéêëìíîïñòóôõöøùúûüýÿšžčřěňćńśźşąęł"), "aaaaaaceeeeiiiinoooooouuuuyyszcrencnszsael");
     }
 
     #[test]
