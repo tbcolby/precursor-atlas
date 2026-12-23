@@ -35,6 +35,22 @@ impl Tile {
     }
 }
 
+/// More than this in one tile can't be written down, nor held on the device.
+const FULL: usize = 48 * 1024;
+
+impl Tile {
+    /// Too much in one place: leave out what one misses least.
+    fn thin(&mut self) {
+        use part::*;
+        for p in [BUILDING, TOWN, PARK, SAND, PIER, POINT, WOOD, STREAM, RAIL, WATER, ROAD, NAMES] {
+            if self.parts.iter().map(|p| p.len() + 5).sum::<usize>() <= FULL {
+                return;
+            }
+            self.parts[p as usize].clear();
+        }
+    }
+}
+
 /// At most `n` bytes of a text.
 pub fn cut(s: &str, n: usize) -> &str {
     let mut n = n.min(s.len());
@@ -289,7 +305,8 @@ fn tiles(world: &World) -> (Vec<u8>, Vec<Level>) {
             while at < keys.len() && keys[at].0 == block {
                 let (_, r, c) = keys[at];
                 at += 1;
-                let Some(t) = s.tiles.get(&(c as i32, r as i32)) else { continue };
+                let Some(t) = s.tiles.get_mut(&(c as i32, r as i32)) else { continue };
+                t.thin();
                 let mut b = Vec::new();
                 if t.sea {
                     // Things in the open sea need the sea drawn like any other shape.
@@ -313,7 +330,6 @@ fn tiles(world: &World) -> (Vec<u8>, Vec<Level>) {
                 }
                 let e = &mut entries[((r % BLOCK * BLOCK + c % BLOCK) as usize) * ENTRY..][..ENTRY];
                 let offset = if t.sea && b.is_empty() { ALL_SEA } else { out.len() as u32 };
-                assert!(b.len() < 65_536, "a tile of {} bytes: too much in one place", b.len());
                 e[..4].copy_from_slice(&offset.to_le_bytes());
                 e[4..].copy_from_slice(&(b.len() as u16).to_le_bytes());
                 out.extend(b);

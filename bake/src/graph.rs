@@ -78,10 +78,13 @@ pub fn cut(world: &World) -> Net {
         }
     }
     // Neighbours on the map are neighbours in the file.
+    // Nowhere do so many streets meet; the file has a byte for how many do.
+    const MOST: usize = 60;
     let mut order: Vec<u32> = (0..world.nodes.len() as u32).filter(|&n| uses[n as usize] > 1).collect();
     order.sort_by_key(|&n| nearby(world.nodes[n as usize]));
     let number: HashMap<u32, u32> = order.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect();
     let mut net = Net { places: order.iter().map(|&n| world.nodes[n as usize]).collect(), arms: vec![Vec::new(); order.len()], nodes: order, edges: Vec::new() };
+    let mut meet = vec![0usize; net.places.len()];
     for (way, w) in world.ways.iter().enumerate() {
         let mut from = 0;
         for i in 1..w.nodes.len() {
@@ -90,6 +93,13 @@ pub fn cut(world: &World) -> Net {
             let units: f64 = points.windows(2).map(|p| distance(p[0], p[1]) as f64).sum();
             let mid = points[points.len() / 2];
             let length = (units * scale_at(world, mid.1) as f64 / 25_600.0).round().max(1.0) as u32;
+            let (a, b) = (number[&w.nodes[from]] as usize, to as usize);
+            if meet[a] >= MOST || meet[b] >= MOST {
+                from = i;
+                continue;
+            }
+            meet[a] += 1;
+            meet[b] += 1;
             net.edges.push(Edge { from: number[&w.nodes[from]], to, way, length, points: simplify(&points, 1.0) });
             from = i;
         }
@@ -219,38 +229,46 @@ fn contract(r: &Roads) -> Ladder {
     let (mut out, mut back) = (r.out.clone(), r.back.clone());
     let mut l = Ladder { up: vec![Vec::new(); n], level: vec![0; n] };
     let mut gone = vec![0u32; n]; // neighbours already taken away
-    let mut seen: HashMap<u32, u32> = HashMap::new();
+    // The best way so far to each node, and which of these to forget afterwards.
+    let mut seen = vec![u32::MAX; n];
+    let mut touched: Vec<u32> = Vec::new();
     let mut heap: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
-    // The shortcuts needed if `m` goes.
-    let mut shortcuts = |out: &[Vec<Arc>], back: &[Vec<Arc>], m: u32| -> Vec<(u32, u32, u32)> {
+    // The shortcuts needed if `m` goes. Looking for ways round it ends after `most`
+    // arcs: then there may be a shortcut too many, never one too few.
+    let mut shortcuts = |out: &[Vec<Arc>], back: &[Vec<Arc>], m: u32, most: usize| -> Vec<(u32, u32, u32)> {
         let mut found = Vec::new();
-        let far = out[m as usize].iter().map(|a| a.cost).max().unwrap_or(0);
         for a in &back[m as usize] {
-            let limit = a.cost + far;
-            seen.clear();
+            // No further than the longest of the ways over `m` that are left to beat.
+            let limit = out[m as usize].iter().filter(|b| b.to != a.to).map(|b| a.cost + b.cost).max();
+            let Some(limit) = limit else { continue };
+            touched.drain(..).for_each(|t| seen[t as usize] = u32::MAX);
             heap.clear();
-            seen.insert(a.to, 0);
+            seen[a.to as usize] = 0;
+            touched.push(a.to);
             heap.push(Reverse((0, a.to)));
-            let mut steps = 0;
+            let mut looked = 0;
             while let Some(Reverse((d, at))) = heap.pop() {
-                if d > limit || steps > 400 {
+                if d >= limit || looked > most {
                     break;
                 }
-                if seen[&at] < d {
+                if seen[at as usize] < d {
                     continue;
                 }
-                steps += 1;
+                looked += out[at as usize].len();
                 for b in &out[at as usize] {
                     let k = d + b.cost;
-                    if b.to != m && k <= limit && seen.get(&b.to).is_none_or(|&s| k < s) {
-                        seen.insert(b.to, k);
+                    if b.to != m && k <= limit && k < seen[b.to as usize] {
+                        if seen[b.to as usize] == u32::MAX {
+                            touched.push(b.to);
+                        }
+                        seen[b.to as usize] = k;
                         heap.push(Reverse((k, b.to)));
                     }
                 }
             }
             for b in &out[m as usize] {
                 let k = a.cost + b.cost;
-                if b.to != a.to && seen.get(&b.to).is_none_or(|&s| s > k) {
+                if b.to != a.to && seen[b.to as usize] > k {
                     found.push((a.to, b.to, k));
                 }
             }
@@ -263,7 +281,7 @@ fn contract(r: &Roads) -> Ladder {
     };
     let mut queue: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
     for m in 0..n as u32 {
-        let new = shortcuts(&out, &back, m).len();
+        let new = shortcuts(&out, &back, m, 200).len();
         queue.push(Reverse((worth(new, &out, &back, 0, 0, m as usize), m)));
     }
     let mut done = vec![false; n];
@@ -271,7 +289,7 @@ fn contract(r: &Roads) -> Ladder {
         if done[m as usize] {
             continue;
         }
-        let new = shortcuts(&out, &back, m);
+        let new = shortcuts(&out, &back, m, 2000);
         let now = worth(new.len(), &out, &back, gone[m as usize], l.level[m as usize], m as usize);
         if queue.peek().is_some_and(|Reverse((k, _))| now > *k) {
             queue.push(Reverse((now, m)));

@@ -1,15 +1,24 @@
-//! Reads OpenStreetMap XML, the kind that ends in `.osm`, into a `World`.
+//! Turns OpenStreetMap data into a `World`: which things are kept, and what they become.
 //!
 //! Only what a pocket map shows is kept: streets, water, woods, parks, buildings,
 //! rails, places with a name, house numbers and forbidden turns.
+//!
+//! The file is gone through up to four times. First: on which side of the frame is
+//! each point, and what do relations hold together? Then the ways that touch the
+//! frame, then those that only a relation asks for, and last where the points are
+//! that all these need. So what is held grows with the map, not with the file.
 
 use std::collections::{BTreeSet, HashMap};
 
 use atlas_core::canvas::P;
 use atlas_core::format::{part, Kind, Mode, Road, SCALES};
 
-use crate::shapes::area2;
+use crate::feed::*;
+use crate::shapes::{area2, cut_line, cut_ring};
+use crate::sides::{self, Sides};
 use crate::world::*;
+use crate::xml::Xml;
+use crate::Cut;
 
 pub const CREDIT: &str = "Map data from OpenStreetMap";
 const NOTE: &str = "\u{a9} OpenStreetMap contributors. The data is available under the Open Database License: openstreetmap.org/copyright";
@@ -18,213 +27,18 @@ const NOTE: &str = "\u{a9} OpenStreetMap contributors. The data is available und
 /// to a metre further north.
 const DEGREE: f64 = 2.0 * 111_319.490_793;
 
-type Tags = HashMap<String, String>;
-
-#[derive(Default)]
 struct RawWay {
     id: i64,
     nodes: Vec<i64>,
     tags: Tags,
 }
 
-#[derive(Default)]
 struct Relation {
-    /// Kind of member, its number, its role.
-    members: Vec<(String, i64, String)>,
+    members: Vec<Member>,
     tags: Tags,
 }
 
-#[derive(Default)]
-struct Raw {
-    bounds: Option<[f64; 4]>,
-    /// Longitude and latitude.
-    nodes: HashMap<i64, (f64, f64)>,
-    /// Nodes that are something themselves, in the order of the file.
-    points: Vec<(i64, Tags)>,
-    ways: Vec<RawWay>,
-    relations: Vec<Relation>,
-}
-
-/// One tag of XML: its name, what is in it, and whether it closes itself.
-enum Mark {
-    Open(String, Vec<(String, String)>, bool),
-    Close(String),
-}
-
-fn unescape(s: &str) -> Result<String, String> {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i + 1..];
-        let end = rest.find(';').ok_or("an & without its ;")?;
-        let name = &rest[..end];
-        rest = &rest[end + 1..];
-        let code = |t: &str, base| u32::from_str_radix(t, base).ok().and_then(char::from_u32);
-        out.push(match name {
-            "amp" => '&',
-            "lt" => '<',
-            "gt" => '>',
-            "quot" => '"',
-            "apos" => '\'',
-            _ => match name.strip_prefix("#x").map(|h| code(h, 16)).or_else(|| name.strip_prefix('#').map(|d| code(d, 10))) {
-                Some(Some(c)) => c,
-                _ => return Err(format!("&{name}; isn't known")),
-            },
-        });
-    }
-    out.push_str(rest);
-    Ok(out)
-}
-
-fn marks(text: &str, mut f: impl FnMut(Mark) -> Result<(), String>) -> Result<(), String> {
-    let mut at = 0;
-    let line = |at: usize| text[..at].matches('\n').count() + 1;
-    let fail = |at: usize, why: &str| Err(format!("line {}: {why}", line(at)));
-    while let Some(i) = text[at..].find('<') {
-        let start = at + i;
-        let rest = &text[start..];
-        let skip = [("<!--", "-->"), ("<?", "?>"), ("<!", ">")].iter().find(|s| rest.starts_with(s.0));
-        if let Some((_, end)) = skip {
-            match rest.find(end) {
-                Some(n) => at = start + n + end.len(),
-                None => return fail(start, "a comment has no end"),
-            }
-            continue;
-        }
-        // The end of the tag, but not a > inside quotes.
-        let mut quote = None;
-        let mut end = None;
-        for (i, b) in rest.bytes().enumerate() {
-            match (quote, b) {
-                (Some(q), _) if q == b => quote = None,
-                (None, b'"' | b'\'') => quote = Some(b),
-                (None, b'>') => {
-                    end = Some(i);
-                    break;
-                }
-                _ => {}
-            }
-        }
-        let Some(end) = end else { return fail(start, "the file ends in the middle") };
-        at = start + end + 1;
-        let body = &rest[1..end];
-        let done = if let Some(name) = body.strip_prefix('/') {
-            f(Mark::Close(name.trim().into()))
-        } else {
-            let (body, alone) = body.strip_suffix('/').map_or((body, false), |b| (b, true));
-            let name = body.split_whitespace().next().unwrap_or("");
-            let mut left = body.trim_start()[name.len()..].trim_start();
-            let mut list = Vec::new();
-            while !left.is_empty() {
-                let Some((key, more)) = left.split_once('=') else { return fail(start, "an attribute has no value") };
-                let more = more.trim_start();
-                let q = more.chars().next().filter(|c| matches!(c, '"' | '\''));
-                let Some((value, more)) = q.and_then(|q| more[1..].split_once(q)) else { return fail(start, "a value has no quotes") };
-                match unescape(value) {
-                    Ok(v) => list.push((key.trim().into(), v)),
-                    Err(e) => return fail(start, &e),
-                }
-                left = more.trim_start();
-            }
-            f(Mark::Open(name.into(), list, alone))
-        };
-        if let Err(e) = done {
-            return fail(start, &e);
-        }
-    }
-    Ok(())
-}
-
-fn parse(text: &str) -> Result<Raw, String> {
-    enum In {
-        Nothing,
-        Node(i64, Tags),
-        Way(RawWay),
-        Relation(Relation),
-    }
-    let mut raw = Raw::default();
-    let mut now = In::Nothing;
-    let (mut root, mut ended) = (false, false);
-    marks(text, |m| {
-        let close = |now: &mut In, raw: &mut Raw| match std::mem::replace(now, In::Nothing) {
-            In::Node(id, tags) if !tags.is_empty() => raw.points.push((id, tags)),
-            In::Way(w) => raw.ways.push(w),
-            In::Relation(r) => raw.relations.push(r),
-            _ => {}
-        };
-        match m {
-            Mark::Close(name) => {
-                ended |= name == "osm";
-                if matches!(name.as_str(), "node" | "way" | "relation") {
-                    close(&mut now, &mut raw);
-                }
-            }
-            Mark::Open(name, list, alone) => {
-                let get = |k: &str| list.iter().find(|a| a.0 == k).map(|a| a.1.as_str());
-                let need = |k: &str| get(k).ok_or(format!("<{name}> has no {k}"));
-                let id = |k: &str| need(k)?.parse::<i64>().map_err(|_| format!("{k} of <{name}> isn't a number"));
-                let degrees = |k: &str| need(k)?.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or(format!("{k} of <{name}> isn't a number"));
-                if !root && name != "osm" {
-                    return Err("this isn't an OpenStreetMap file".into());
-                }
-                match name.as_str() {
-                    "osm" => (root, ended) = (true, alone),
-                    "bounds" => raw.bounds = Some([degrees("minlon")?, degrees("minlat")?, degrees("maxlon")?, degrees("maxlat")?]),
-                    // What was taken away since.
-                    "node" | "way" | "relation" if get("action") == Some("delete") || get("visible") == Some("false") => now = In::Nothing,
-                    "node" => {
-                        let (n, lon, lat) = (id("id")?, degrees("lon")?, degrees("lat")?);
-                        if lat.abs() > 85.0 || lon.abs() > 180.0 {
-                            return Err("a point beyond the edge of the map".into());
-                        }
-                        raw.nodes.insert(n, (lon, lat));
-                        now = In::Node(n, Tags::new());
-                    }
-                    "way" => now = In::Way(RawWay { id: id("id")?, ..Default::default() }),
-                    "relation" => now = In::Relation(Relation::default()),
-                    "nd" => {
-                        let n = id("ref")?;
-                        if let In::Way(w) = &mut now {
-                            if w.nodes.last() != Some(&n) {
-                                w.nodes.push(n);
-                            }
-                        }
-                    }
-                    "member" => {
-                        let m = (need("type")?.to_string(), id("ref")?, get("role").unwrap_or("").to_string());
-                        if let In::Relation(r) = &mut now {
-                            r.members.push(m);
-                        }
-                    }
-                    "tag" => {
-                        let (k, v) = (need("k")?.to_string(), need("v")?.to_string());
-                        match &mut now {
-                            In::Node(_, t) => drop(t.insert(k, v)),
-                            In::Way(w) => drop(w.tags.insert(k, v)),
-                            In::Relation(r) => drop(r.tags.insert(k, v)),
-                            In::Nothing => {}
-                        }
-                    }
-                    _ => {}
-                }
-                if alone && matches!(name.as_str(), "node" | "way" | "relation") {
-                    close(&mut now, &mut raw);
-                }
-            }
-        }
-        Ok(())
-    })?;
-    if !root {
-        return Err("this isn't an OpenStreetMap file".into());
-    }
-    if !ended {
-        return Err("the file ends too early".into());
-    }
-    Ok(raw)
-}
-
-fn tag<'a>(t: &'a Tags, k: &str) -> &'a str { t.get(k).map_or("", |s| s.as_str()) }
+fn tag<'a>(t: &'a Tags, k: &'static str) -> &'a str { t.get(k) }
 
 /// Class, and who may use it if nothing else is said.
 fn road(t: &Tags) -> Option<(Road, u8)> {
@@ -253,7 +67,7 @@ fn road(t: &Tags) -> Option<(Road, u8)> {
 /// The general word first, then the ones for each way to travel.
 fn access(t: &Tags, usual: u8) -> u8 {
     let mut may = usual;
-    let mut say = |key: &str, bits: u8| match tag(t, key) {
+    let mut say = |key: &'static str, bits: u8| match tag(t, key) {
         "" => {}
         "no" | "private" | "use_sidepath" | "agricultural" | "forestry" | "delivery" | "military" => may &= !bits,
         // "Yes" to all only confirms what is usual: a path isn't open to cars by it.
@@ -404,8 +218,26 @@ fn sea(closed: Vec<Vec<P>>, open: Vec<Vec<P>>, min: P, max: P) -> Vec<Vec<P>> {
     let mut rings: Vec<Vec<P>> = Vec::new();
     let mut lines: Vec<Vec<P>> = Vec::new();
     for l in open {
-        lines.extend(crate::shapes::cut_line(&l, min, max));
+        lines.extend(cut_line(&l, min, max));
     }
+    let within = |p: &P| p.0 > min.0 && p.1 > min.1 && p.0 < max.0 && p.1 < max.1;
+    let mut whole = Vec::new();
+    for mut r in closed {
+        match r.iter().position(|p| !within(p)) {
+            None => whole.push(r),
+            // It crosses the edge: go round it from a point outside, as if it were open.
+            Some(i) => {
+                r.rotate_left(i);
+                r.push(r[0]);
+                let pieces = cut_line(&r, min, max);
+                if pieces.is_empty() && !land(&r) && inside(((min.0 + max.0) / 2, (min.1 + max.1) / 2), &r) {
+                    rings.push(edge.clone());
+                }
+                lines.extend(pieces);
+            }
+        }
+    }
+    let closed = whole;
     let mut used = vec![false; lines.len()];
     for i in 0..lines.len() {
         if used[i] {
@@ -462,26 +294,252 @@ fn middle(points: &[P]) -> P {
     (lo.0 / 2 + hi.0 / 2, lo.1 / 2 + hi.1 / 2)
 }
 
-/// Make a map of an `.osm` file. `title` is what the map is called.
-pub fn read(text: &str, title: &str) -> Result<World, String> {
-    let raw = parse(text)?;
-    let b = match raw.bounds {
-        Some(b) => b,
-        None if raw.nodes.is_empty() => return Err("there is nothing in this file".into()),
-        None => raw.nodes.values().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, n| [b[0].min(n.0), b[1].min(n.1), b[2].max(n.0), b[3].max(n.1)]),
-    };
-    let north = |lat: f64| (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0).tan().ln().to_degrees();
-    let top = north(b[3]);
-    let place = |(lon, lat): (f64, f64)| -> P { (((lon - b[0]) * DEGREE).round() as i32, ((top - north(lat)) * DEGREE).round() as i32) };
-    let (min, max) = ((0, 0), place((b[2], b[1])));
-    let max = (max.0.max(256), max.1.max(256));
-    if max.0 > 1 << 25 || max.1 > 1 << 25 {
-        return Err("this is too large for one map: take a country or less".into());
+/// The part of the world that is drawn, and where a longitude and latitude is on it.
+struct Frame {
+    /// West and top, in degrees; the top already stretched.
+    west: f64,
+    top: f64,
+    max: P,
+}
+
+fn north(lat: f64) -> f64 { (std::f64::consts::FRAC_PI_4 + lat.clamp(-89.0, 89.0).to_radians() / 2.0).tan().ln().to_degrees() }
+
+impl Frame {
+    fn new(b: Bounds) -> Self {
+        let mut me = Self { west: b[0], top: north(b[3]), max: (0, 0) };
+        let max = me.place(b[2], b[1]);
+        me.max = (max.0.max(256), max.1.max(256));
+        me
     }
+
+    fn place(&self, lon: f64, lat: f64) -> P { (((lon - self.west) * DEGREE).round() as i32, ((self.top - north(lat)) * DEGREE).round() as i32) }
+
+    fn holds(&self, p: P) -> bool { p.0 >= 0 && p.1 >= 0 && p.0 < self.max.0 && p.1 < self.max.1 }
+}
+
+/// Is there anything to draw, walk on or find?
+fn matters(t: &Tags) -> bool {
+    !t.is_empty()
+        && (road(t).is_some()
+            || cover(t).is_some()
+            || thing(t).is_some()
+            || !tag(t, "addr:housenumber").is_empty()
+            || tag(t, "natural") == "coastline"
+            || !tag(t, "railway").is_empty()
+            || !tag(t, "waterway").is_empty()
+            || !tag(t, "man_made").is_empty())
+}
+
+struct Raw {
+    frame: Frame,
+    /// What the points that matter are, in the order of the file.
+    points: Vec<(P, Tags)>,
+    ways: Vec<RawWay>,
+    relations: Vec<Relation>,
+    /// The points of all ways, in order of their number.
+    ids: Vec<i64>,
+    places: Vec<Option<P>>,
+}
+
+impl Raw {
+    fn at(&self, id: i64) -> Option<P> { self.ids.binary_search(&id).ok().and_then(|i| self.places[i]) }
+}
+
+/// Five times what fits on the device, and as much as a small computer can hold.
+const MOST_WAYS: usize = 600_000;
+/// Some 500 km each way, half a kilometre to a tile.
+const MOST_TILES: i64 = 1 << 20;
+const TOO_LARGE: &str = "this is too large for one map. Choose a place in it and how many kilometres to keep around it";
+
+const ALL: Want = Want { nodes: true, ways: false, relations: true };
+const WAYS: Want = Want { nodes: false, ways: true, relations: false };
+const NODES: Want = Want { nodes: true, ways: false, relations: false };
+
+fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
+    let square = cut.map(square).transpose()?;
+    let mut bounds: Option<Bounds> = None;
+    let mut seen = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    let mut sides = Sides::default();
+    let mut relations = Vec::new();
+    // For ways that belong to a shape: the sides on which all of their points lie.
+    let mut asked: HashMap<i64, u8> = HashMap::new();
+    feed.pass(ALL, &mut |i| {
+        match i {
+            // Some files have several: together they are the frame.
+            Item::Bounds(b) => {
+                if b.iter().any(|v| v.abs() > 180.0) || b[0] > b[2] || b[1] > b[3] || b[1].abs() > 90.0 || b[3].abs() > 90.0 {
+                    return Err("the bounds of this file make no sense".into());
+                }
+                let old = bounds.unwrap_or(b);
+                bounds = Some([old[0].min(b[0]), old[1].min(b[1]), old[2].max(b[2]), old[3].max(b[3])]);
+            }
+            Item::Node { id, lon, lat, .. } => {
+                match square {
+                    None if lat.abs() > 85.0 || lon.abs() > 180.0 => return Err("a point beyond the edge of the map".into()),
+                    None => {}
+                    Some([w, s, e, n]) => {
+                        let mut side = 0;
+                        for (out, bit) in [(lon < w, sides::WEST), (lon > e, sides::EAST), (lat > n, sides::NORTH), (lat < s, sides::SOUTH)] {
+                            side |= if out { bit } else { 0 };
+                        }
+                        sides.put(id, side);
+                    }
+                }
+                seen = [seen[0].min(lon), seen[1].min(lat), seen[2].max(lon), seen[3].max(lat)];
+            }
+            Item::Relation { members, tags, .. } => {
+                let shape = tag(&tags, "type") == "multipolygon" && matters(&tags);
+                if shape {
+                    asked.extend(members.iter().filter(|m| m.sort == Sort::Way).map(|m| (m.id, 0xFF)));
+                }
+                if shape || tag(&tags, "type") == "restriction" {
+                    relations.push(Relation { members, tags });
+                }
+            }
+            Item::Way { .. } => {}
+        }
+        Ok(())
+    })?;
+    sides.close();
+    if seen[0] > seen[2] {
+        return Err("there is nothing in this file".into());
+    }
+    let have = bounds.unwrap_or(seen);
+    let b = match square {
+        None => [have[0], have[1].max(-85.0), have[2], have[3].min(85.0)],
+        Some(s) => {
+            let b = [s[0].max(have[0]), s[1].max(have[1]), s[2].min(have[2]), s[3].min(have[3])];
+            if b[0] >= b[2] || b[1] >= b[3] {
+                return Err(format!("this file has nothing around there. It goes from {:.3},{:.3} to {:.3},{:.3}", have[1], have[0], have[3], have[2]));
+            }
+            b
+        }
+    };
+    let frame = Frame::new(b);
+    if frame.max.0 > 1 << 25 || frame.max.1 > 1 << 25 || (frame.max.0 >> 10) as i64 * (frame.max.1 >> 10) as i64 > MOST_TILES {
+        return Err(TOO_LARGE.into());
+    }
+    // A way whose points all lie on one side can't touch the frame.
+    let mut common = |nodes: &[i64]| if square.is_none() { 0 } else { nodes.iter().filter_map(|&n| sides.get(n)).fold(0xFF, |a, s| a & s) };
+    let mut ways: Vec<RawWay> = Vec::new();
+    feed.pass(WAYS, &mut |i| {
+        if let Item::Way { id, nodes, tags } = i {
+            let member = asked.get_mut(&id);
+            let mine = matters(&tags);
+            if mine || member.is_some() {
+                let c = common(&nodes);
+                if let Some(m) = member {
+                    *m = c;
+                }
+                if mine && c == 0 && nodes.len() > 1 {
+                    ways.push(RawWay { id, nodes, tags });
+                    if ways.len() > MOST_WAYS {
+                        return Err(TOO_LARGE.into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    })?;
+    // A shape round the whole frame may be made of ways that each lie beside it.
+    let touches = |r: &Relation| r.members.iter().filter_map(|m| asked.get(&m.id)).fold(0xFF, |a, s| a & s) == 0;
+    relations.retain(|r| tag(&r.tags, "type") == "restriction" || touches(r));
+    let kept: std::collections::HashSet<i64> = ways.iter().map(|w| w.id).collect();
+    let mut more: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    for r in relations.iter().filter(|r| tag(&r.tags, "type") == "multipolygon") {
+        more.extend(r.members.iter().filter(|m| m.sort == Sort::Way && !kept.contains(&m.id)).map(|m| m.id));
+    }
+    if !more.is_empty() {
+        feed.pass(WAYS, &mut |i| {
+            if let Item::Way { id, nodes, .. } = i {
+                if more.remove(&id) {
+                    ways.push(RawWay { id, nodes, tags: Tags::default() });
+                }
+            }
+            Ok(())
+        })?;
+    }
+    let mut ids: Vec<i64> = ways.iter().flat_map(|w| w.nodes.iter().copied()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut places = vec![None; ids.len()];
+    let mut points = Vec::new();
+    feed.pass(NODES, &mut |i| {
+        if let Item::Node { id, lon, lat, tags } = i {
+            let at = frame.place(lon, lat);
+            if let Ok(i) = ids.binary_search(&id) {
+                places[i] = Some(at);
+            }
+            if frame.holds(at) && matters(&tags) {
+                points.push((at, tags));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(Raw { frame, points, ways, relations, ids, places })
+}
+
+/// A square around a place, in degrees.
+fn square(c: Cut) -> Result<Bounds, String> {
+    if !c.lat.is_finite() || !c.lon.is_finite() || c.lat.abs() > 85.0 || c.lon.abs() > 180.0 {
+        return Err("a place is a latitude from -85 to 85 and a longitude from -180 to 180, like 51.5,-0.12".into());
+    }
+    if !(0.1..=2000.0).contains(&c.km) {
+        return Err("the distance must be between 0.1 and 2000 km".into());
+    }
+    let (up, side) = (c.km / 111.2, c.km / (111.32 * c.lat.to_radians().cos()));
+    Ok([(c.lon - side).max(-180.0), (c.lat - up).max(-85.0), (c.lon + side).min(180.0), (c.lat + up).min(85.0)])
+}
+
+/// Part of a way: points of the file, or new ones where it was cut at the edge.
+#[derive(Clone, Copy)]
+enum Dot {
+    Node(i64),
+    Edge(P),
+}
+
+/// The pieces of a street that are on the map. It breaks at a point that is missing too.
+fn on_map(raw: &Raw, nodes: &[i64]) -> Vec<Vec<Dot>> {
+    let last = (raw.frame.max.0 - 1, raw.frame.max.1 - 1);
+    let mut out: Vec<Vec<Dot>> = Vec::new();
+    let mut open = false;
+    for n in nodes.windows(2) {
+        let (Some(a), Some(b)) = (raw.at(n[0]), raw.at(n[1])) else {
+            open = false;
+            continue;
+        };
+        let (from, to) = match (raw.frame.holds(a), raw.frame.holds(b)) {
+            (true, true) => (Dot::Node(n[0]), Dot::Node(n[1])),
+            (ia, ib) => {
+                let Some(piece) = cut_line(&[a, b], (0, 0), last).pop() else {
+                    open = false;
+                    continue;
+                };
+                (if ia { Dot::Node(n[0]) } else { Dot::Edge(piece[0]) }, if ib { Dot::Node(n[1]) } else { Dot::Edge(piece[1]) })
+            }
+        };
+        if !open || matches!(from, Dot::Edge(_)) {
+            out.push(vec![from]);
+        }
+        if let Some(l) = out.last_mut() {
+            l.push(to);
+        }
+        open = matches!(to, Dot::Node(_));
+    }
+    out
+}
+
+/// Make a map of an `.osm` file. `title` is what the map is called.
+pub fn read(text: &str, title: &str) -> Result<World, String> { read_from(&mut Xml(text), title, None) }
+
+/// Make a map of a file of any kind, or of a part of it.
+pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<World, String> {
+    let raw = gather(feed, cut)?;
+    let (min, max) = ((0, 0), raw.frame.max);
     // How long 256 units are, in tenths of a millimetre... of the ground at nine heights.
     let mut scale = [0u32; SCALES];
     for (i, s) in scale.iter_mut().enumerate() {
-        let y = top - (max.1 as f64 * i as f64 / (SCALES - 1) as f64) / DEGREE;
+        let y = raw.frame.top - (max.1 as f64 * i as f64 / (SCALES - 1) as f64) / DEGREE;
         let lat = 2.0 * y.to_radians().exp().atan() - std::f64::consts::FRAC_PI_2;
         *s = (128_000.0 * lat.cos()).round() as u32;
     }
@@ -502,24 +560,23 @@ pub fn read(text: &str, title: &str) -> Result<World, String> {
         houses: Vec::new(),
         bans: Vec::new(),
     };
-    let points = |nodes: &[i64]| -> Vec<P> { nodes.iter().filter_map(|n| raw.nodes.get(n)).map(|&n| place(n)).collect() };
+    let points = |nodes: &[i64]| -> Vec<P> { nodes.iter().filter_map(|&n| raw.at(n)).collect() };
     let by_id: HashMap<i64, usize> = raw.ways.iter().enumerate().map(|(i, w)| (w.id, i)).collect();
-    let within = |p: P| p.0 >= min.0 && p.1 >= min.1 && p.0 <= max.0 && p.1 <= max.1;
     let mut number: HashMap<i64, u32> = HashMap::new();
-    // OSM ways that became streets.
-    let mut street: HashMap<i64, usize> = HashMap::new();
+    // OSM ways that became streets, one or more if the edge cut them.
+    let mut street: HashMap<i64, std::ops::Range<usize>> = HashMap::new();
     let mut coast: Vec<Vec<i64>> = Vec::new();
     let mut houses: Vec<(String, u32, P)> = Vec::new();
     let mut put_house = |t: &Tags, at: P| {
         let digits: String = tag(t, "addr:housenumber").chars().take_while(|c| c.is_ascii_digit()).collect();
         if let (false, Ok(n)) = (tag(t, "addr:street").is_empty(), digits.parse::<u32>()) {
-            if n > 0 && n < 100_000 {
+            if n > 0 && n < 100_000 && raw.frame.holds(at) {
                 houses.push((tag(t, "addr:street").into(), n, at));
             }
         }
     };
     let put_thing = |t: &Tags, at: P, world: &mut World| {
-        if let Some((kind, rank)) = thing(t).filter(|_| within(at)) {
+        if let Some((kind, rank)) = thing(t).filter(|_| raw.frame.holds(at)) {
             let name = tag(t, "name");
             if !name.is_empty() || kind == Kind::Hill || !kind.is_settled() && !kind.is_nature() {
                 world.things.push(Thing { kind, rank, name: name.into(), at, town: None });
@@ -528,21 +585,25 @@ pub fn read(text: &str, title: &str) -> Result<World, String> {
     };
     let ground = |rings: &[Vec<P>], t: &Tags, world: &mut World| {
         let Some((part, kind)) = cover(t) else { return };
-        world.areas.push(Area { part, rings: rings.to_vec() });
+        let rings: Vec<Vec<P>> = rings.iter().map(|r| on_frame(r, max)).filter(|r| r.len() > 2).collect();
+        if rings.is_empty() {
+            return;
+        }
         let size = rings.iter().map(|r| area2(r).unsigned_abs() / 2).max().unwrap_or(0);
         if kind != Kind::Other && !tag(t, "name").is_empty() && size > 4000 {
             let rank = ((size as f64).sqrt() / 40.0).clamp(1.0, 255.0) as u8;
-            world.things.push(Thing { kind, rank, name: tag(t, "name").into(), at: middle(&rings[0]), town: None });
+            let at = middle(&rings[0]);
+            world.things.push(Thing { kind, rank, name: tag(t, "name").into(), at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None });
         }
+        world.areas.push(Area { part, rings });
     };
-    for (id, t) in &raw.points {
-        let at = place(raw.nodes[id]);
-        put_thing(t, at, &mut world);
-        put_house(t, at);
+    for (at, t) in &raw.points {
+        put_thing(t, *at, &mut world);
+        put_house(t, *at);
     }
     for w in &raw.ways {
         let t = &w.tags;
-        let known: Vec<i64> = w.nodes.iter().copied().filter(|n| raw.nodes.contains_key(n)).collect();
+        let known: Vec<i64> = w.nodes.iter().copied().filter(|&n| raw.at(n).is_some()).collect();
         if known.len() < 2 {
             continue;
         }
@@ -554,25 +615,37 @@ pub fn read(text: &str, title: &str) -> Result<World, String> {
         }
         if let Some((road, usual)) = road(t).filter(|_| tag(t, "area") != "yes") {
             let allowed = access(t, usual);
-            let mut nodes: Vec<u32> = known.iter().map(|n| *number.entry(*n).or_insert_with(|| {
-                world.nodes.push(place(raw.nodes[n]));
-                world.nodes.len() as u32 - 1
-            })).collect();
             let round = matches!(tag(t, "junction"), "roundabout" | "circular");
             let one = match tag(t, "oneway") {
                 "yes" | "true" | "1" => true,
-                "-1" | "reverse" => {
-                    nodes.reverse();
-                    true
-                }
+                "-1" | "reverse" => true,
                 "no" => false,
                 _ => round || road == Road::Motorway,
             };
             let both = tag(t, "oneway:bicycle") == "no" || tag(t, "cycleway").starts_with("opposite");
             let name = if tag(t, "name").is_empty() { tag(t, "ref") } else { tag(t, "name") };
-            street.insert(w.id, world.ways.len());
             let bridge = !matches!(tag(t, "bridge"), "" | "no");
-            world.ways.push(Way { nodes, road, name: name.into(), town: None, one_way: one, bike_both: both, roundabout: round, bridge, access: allowed });
+            let first = world.ways.len();
+            for piece in on_map(&raw, &w.nodes) {
+                let mut nodes: Vec<u32> = Vec::with_capacity(piece.len());
+                for d in piece {
+                    nodes.push(match d {
+                        Dot::Node(id) => *number.entry(id).or_insert_with(|| {
+                            world.nodes.push(raw.at(id).unwrap_or(min));
+                            world.nodes.len() as u32 - 1
+                        }),
+                        Dot::Edge(p) => {
+                            world.nodes.push(p);
+                            world.nodes.len() as u32 - 1
+                        }
+                    });
+                }
+                if matches!(tag(t, "oneway"), "-1" | "reverse") {
+                    nodes.reverse();
+                }
+                world.ways.push(Way { nodes, road, name: name.into(), town: None, one_way: one, bike_both: both, roundabout: round, bridge, access: allowed });
+            }
+            street.insert(w.id, first..world.ways.len());
             continue;
         }
         match (tag(t, "railway"), tag(t, "waterway"), tag(t, "man_made")) {
@@ -594,7 +667,7 @@ pub fn read(text: &str, title: &str) -> Result<World, String> {
         let t = &r.tags;
         match tag(t, "type") {
             "multipolygon" => {
-                let pieces: Vec<Vec<i64>> = r.members.iter().filter(|m| m.0 == "way").filter_map(|m| by_id.get(&m.1)).map(|&w| raw.ways[w].nodes.clone()).collect();
+                let pieces: Vec<Vec<i64>> = r.members.iter().filter(|m| m.sort == Sort::Way).filter_map(|m| by_id.get(&m.id)).map(|&w| raw.ways[w].nodes.clone()).collect();
                 let rings: Vec<Vec<P>> = join(pieces, true).0.iter().map(|n| points(&n[1..])).filter(|r| r.len() > 2).collect();
                 if !rings.is_empty() {
                     ground(&rings, t, &mut world);
@@ -604,10 +677,12 @@ pub fn read(text: &str, title: &str) -> Result<World, String> {
             "restriction" => {
                 let rule = if tag(t, "restriction").is_empty() { tag(t, "restriction:motorcar") } else { tag(t, "restriction") };
                 let only = rule.starts_with("only_");
-                let find = |role: &str, kind: &str| r.members.iter().find(|m| m.2 == role && m.0 == kind).map(|m| m.1);
-                let (from, to) = (find("from", "way").and_then(|w| street.get(&w)), find("to", "way").and_then(|w| street.get(&w)));
-                let via = find("via", "node").and_then(|n| number.get(&n));
-                if let (Some(&from), Some(&to), Some(&via), true) = (from, to, via, only || rule.starts_with("no_")) {
+                let find = |role: &str, sort: Sort| r.members.iter().find(|m| m.role == role && m.sort == sort).map(|m| m.id);
+                let via = find("via", Sort::Node).and_then(|n| number.get(&n));
+                // The piece of it that is at the corner.
+                let piece = |role: &str| street.get(&find(role, Sort::Way)?)?.clone().find(|&w| via.is_some_and(|v| world.ways[w].nodes.contains(v)));
+                let (from, to) = (piece("from"), piece("to"));
+                if let (Some(from), Some(to), Some(&via), true) = (from, to, via, only || rule.starts_with("no_")) {
                     let bikes = !tag(t, "except").split(';').any(|e| e.trim() == "bicycle");
                     world.bans.push(Ban { from, via, to, only, modes: Mode::Car.bit() | if bikes { Mode::Bike.bit() } else { 0 } });
                 }
@@ -634,7 +709,21 @@ pub fn read(text: &str, title: &str) -> Result<World, String> {
     if let Some(t) = world.things.iter().filter(|t| t.kind.is_settled()).max_by_key(|t| t.rank) {
         world.start = t.at;
     }
+    if let Some(c) = cut {
+        let at = raw.frame.place(c.lon, c.lat);
+        if raw.frame.holds(at) {
+            world.start = at;
+        }
+    }
+    if world.ways.is_empty() && world.things.is_empty() && world.areas.is_empty() && world.lines.is_empty() {
+        return Err("there is nothing in this file to make a map of".into());
+    }
     Ok(world)
+}
+
+/// The part of a closed shape that is on the map.
+fn on_frame(ring: &[P], max: P) -> Vec<P> {
+    [(true, 0, false), (true, max.0, true), (false, 0, false), (false, max.1, true)].iter().fold(ring.to_vec(), |r, &(v, at, below)| cut_ring(&r, v, at, below))
 }
 
 /// Which town each street and thing is in: the nearest that is large enough to reach.

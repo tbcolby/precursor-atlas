@@ -134,18 +134,22 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json")];
+
 #[test]
 fn old_and_strange_saves() {
-    // Exactly what version 1 writes. This text must never change, and must always open.
-    let old = r#"{"version":1,"map":"MAP","centre":[13500,17500],"shift":4,"miles":true,"mode":1,"here":[13000,17000],"journey":{"from":{"at":[13000,17000],"name":"where you are"},"to":{"at":[15000,9000],"name":"Somewhere"},"step":2},"pins":[{"map":"MAP","at":[13010,17020],"note":"Good soup"},{"map":"another","at":[1,2],"note":""}],"greeted":true}"#;
     let id = app().to_saved().map;
+    // Exactly what each release writes. These files must never change, and must always open.
+    for old in SAVES {
     let mut a = Atlas::new(WIDE, HIGH, None);
     a.load(serde_json::from_str(&old.replace("MAP", &id)).unwrap()).unwrap();
     let s = a.to_saved();
+    assert_eq!(s.elsewhere.len(), old.matches("elsewhere").count());
     assert_eq!((s.shift, s.miles, s.mode, s.here, s.pins.len()), (4, true, 1, Some((13000, 17000)), 2));
     assert_eq!(s.journey.unwrap().step, 2);
     // A pin of another map isn't lost.
     assert_eq!(s.pins[1].map, "another");
+    }
     // Nothing, a part, too much.
     for text in ["{}", r#"{"version":1}"#, r#"{"version":0,"pins":[{}],"new":[1,2,{"a":null}]}"#] {
         let mut a = Atlas::new(WIDE, HIGH, None);
