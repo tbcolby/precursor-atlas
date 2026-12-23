@@ -2,12 +2,15 @@
 
 use atlas_core::{canvas::Canvas, draw::Artist, map::Map, view::View};
 
+/// A pretend screen, as large as the one on a Precursor. The app asks for its size.
+const WIDE: i32 = 336; // lint-allow(hardcoded-screen): no screen to ask here
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let bytes: &'static [u8] = Box::leak(std::fs::read(&a[0]).expect("no such map").into_boxed_slice());
     let mut map = Map::open(Box::new(bytes)).expect("not a map");
     let n = |i: usize, or: i32| a.get(i).and_then(|v| v.parse().ok()).unwrap_or(or);
-    let (w, h) = (n(5, 336), n(6, 480));
+    let (w, h) = (n(5, WIDE), n(6, 480));
     let view = View { centre: (n(2, map.header.start.0), n(3, map.header.start.1)), shift: n(4, 3) as u8, w, h };
     let mut c = Canvas::new(w, h);
     let mut artist = Artist::new(w, h);

@@ -6,6 +6,10 @@ use atlas_core::atlas::Atlas;
 use atlas_core::map::Map;
 use precursor_appkit_core::keys::Key;
 
+/// A pretend screen, as large as the one on a Precursor. The app asks for its size.
+const WIDE: i32 = 336; // lint-allow(hardcoded-screen): no screen to ask here
+const HIGH: i32 = 503;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [map, out, keys @ ..] = &args[..] else {
@@ -16,7 +20,7 @@ fn main() {
         let bytes: &'static [u8] = Box::leak(std::fs::read(map).expect("can't read the map").into_boxed_slice());
         Map::open(Box::new(bytes)).expect("not a map")
     });
-    let mut app = Atlas::new(336, 503, map);
+    let mut app = Atlas::new(WIDE, HIGH, map);
     app.draw(|_, _| {});
     let mut n = 0;
     for word in keys {

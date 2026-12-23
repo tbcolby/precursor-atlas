@@ -8,6 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use atlas_core::atlas::Atlas;
 use precursor_appkit_core::keys::Key;
 
+/// A pretend screen, as large as the one on a Precursor. The app asks for its size.
+const WIDE: i32 = 336; // lint-allow(hardcoded-screen): no screen to ask here
+const HIGH: i32 = 503;
+
 struct Counting;
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static MOST: AtomicUsize = AtomicUsize::new(0);
@@ -37,7 +41,7 @@ fn under_300_kb() {
     let high = named.iter().max_by_key(|h| h.2 .0 as i64 + h.2 .1 as i64).unwrap();
     let base = NOW.load(SeqCst);
     let mut worst = (0, String::new());
-    let mut a = Atlas::new(336, 503, Some(map));
+    let mut a = Atlas::new(WIDE, HIGH, Some(map));
     let mut go = |a: &mut Atlas, what: &str, keys: &[Key]| {
         MOST.store(NOW.load(SeqCst), SeqCst);
         let before = a.reads();

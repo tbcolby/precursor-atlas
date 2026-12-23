@@ -11,6 +11,9 @@ use atlas_core::map::Map;
 use atlas_core::search::{find, house, nearly, record, words};
 use atlas_core::view::View;
 
+/// A pretend screen, as large as the one on a Precursor. The app asks for its size.
+const WIDE: i32 = 336; // lint-allow(hardcoded-screen): no screen to ask here
+
 fn typo(d: &mut atlas_bake::names::Dice, w: &str) -> String {
     let mut b = w.as_bytes().to_vec();
     let i = d.upto(b.len());
@@ -115,7 +118,7 @@ fn names_never_touch() {
     let big = common::big();
     let mut map = common::open(big.bytes);
     let mut d = common::dice(10);
-    let (w, h) = (336, 480);
+    let (w, h) = (WIDE, 480);
     let (mut artist, mut c) = (Artist::new(w, h), Canvas::new(w, h));
     let (mut names, mut most) = (0, 0);
     for round in 0..1000 {
@@ -153,7 +156,7 @@ fn names_never_touch() {
 fn damage_is_survived() {
     let small = atlas_bake::build::build(&atlas_bake::island::make(&atlas_bake::island::Plan::small())).0;
     let mut d = common::dice(11);
-    let (mut artist, mut c) = (Artist::new(336, 480), Canvas::new(336, 480));
+    let (mut artist, mut c) = (Artist::new(WIDE, 480), Canvas::new(WIDE, 480));
     for round in 0..150 {
         let mut bytes = small.clone();
         for _ in 0..1 + d.upto(300) {
@@ -166,7 +169,7 @@ fn damage_is_survived() {
         let Ok(mut map) = Map::open(Box::new(&*Box::leak(bytes.into_boxed_slice()))) else { continue };
         let at = |d: &mut atlas_bake::names::Dice, m: &Map| (m.header.min.0 + d.upto((m.header.max.0 - m.header.min.0) as usize) as i32, m.header.min.1 + d.upto((m.header.max.1 - m.header.min.1) as usize) as i32);
         for shift in 0..10 {
-            let view = View { centre: at(&mut d, &map), shift, w: 336, h: 480 };
+            let view = View { centre: at(&mut d, &map), shift, w: WIDE, h: 480 };
             artist.land(&mut map, &view, &mut c);
             artist.labels(&mut map, &view, &mut c, &[], None);
         }

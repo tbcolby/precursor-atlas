@@ -5,6 +5,10 @@ use atlas_core::map::{Map, Source};
 use atlas_core::saved::{LoadError, Pin, Saved, MOST_PINS, VERSION};
 use precursor_appkit_core::keys::Key;
 
+/// A pretend screen, as large as the one on a Precursor. The app asks for its size.
+const WIDE: i32 = 336; // lint-allow(hardcoded-screen): no screen to ask here
+const HIGH: i32 = 503;
+
 struct Dice(u64);
 impl Dice {
     fn upto(&mut self, n: usize) -> usize {
@@ -14,7 +18,7 @@ impl Dice {
 }
 
 fn app() -> Atlas {
-    let mut a = Atlas::new(336, 503, None);
+    let mut a = Atlas::new(WIDE, HIGH, None);
     a.on_key(Key::Enter);
     a.draw(|_, _| {});
     a
@@ -57,24 +61,24 @@ fn any_keys_at_all() {
     let rounds = if cfg!(debug_assertions) { 6 } else { 60 };
     for seed in 0..rounds {
         let mut d = Dice(seed);
-        let mut a = Atlas::new(336, 503, None);
-        let mut glass = vec![false; 336 * 503];
+        let mut a = Atlas::new(WIDE, HIGH, None);
+        let mut glass = vec![false; (WIDE * HIGH) as usize];
         for n in 0..250 {
             if a.on_key(key(&mut d)) == Action::Leave {
                 a.repaint();
             }
             a.draw(|r, dark| {
-                assert!(r.x0 >= 0 && r.y0 >= 0 && r.x1 < 336 && r.y1 < 503 && r.x0 <= r.x1 && r.y0 <= r.y1);
+                assert!(r.x0 >= 0 && r.y0 >= 0 && r.x1 < WIDE && r.y1 < HIGH && r.x0 <= r.x1 && r.y0 <= r.y1);
                 for y in r.y0..=r.y1 {
-                    glass[(y * 336 + r.x0) as usize..=(y * 336 + r.x1) as usize].fill(dark);
+                    glass[(y * WIDE + r.x0) as usize..=(y * WIDE + r.x1) as usize].fill(dark);
                 }
             });
             if n % 25 == 0 {
                 let c = a.picture();
-                assert!((0..503).all(|y| (0..336).all(|x| c.get(x, y) == glass[(y * 336 + x) as usize])), "the glass shows something else");
+                assert!((0..HIGH).all(|y| (0..WIDE).all(|x| c.get(x, y) == glass[(y * WIDE + x) as usize])), "the glass shows something else");
                 let saved = a.to_saved();
                 let text = serde_json::to_string(&saved).unwrap();
-                let mut b = Atlas::new(336, 503, None);
+                let mut b = Atlas::new(WIDE, HIGH, None);
                 b.load(serde_json::from_str(&text).unwrap()).unwrap();
                 assert_eq!(b.to_saved(), saved);
             }
@@ -121,7 +125,7 @@ fn a_pin_and_its_note_stay() {
     let s = a.to_saved();
     assert_eq!(s.pins.len(), 1);
     assert_eq!(s.pins[0].note, "Good soup");
-    let mut b = Atlas::new(336, 503, None);
+    let mut b = Atlas::new(WIDE, HIGH, None);
     b.load(serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap()).unwrap();
     assert_eq!(b.to_saved(), s);
     // Two times Backspace in an empty note is no pin at all.
@@ -135,7 +139,7 @@ fn old_and_strange_saves() {
     // Exactly what version 1 writes. This text must never change, and must always open.
     let old = r#"{"version":1,"map":"MAP","centre":[13500,17500],"shift":4,"miles":true,"mode":1,"here":[13000,17000],"journey":{"from":{"at":[13000,17000],"name":"where you are"},"to":{"at":[15000,9000],"name":"Somewhere"},"step":2},"pins":[{"map":"MAP","at":[13010,17020],"note":"Good soup"},{"map":"another","at":[1,2],"note":""}],"greeted":true}"#;
     let id = app().to_saved().map;
-    let mut a = Atlas::new(336, 503, None);
+    let mut a = Atlas::new(WIDE, HIGH, None);
     a.load(serde_json::from_str(&old.replace("MAP", &id)).unwrap()).unwrap();
     let s = a.to_saved();
     assert_eq!((s.shift, s.miles, s.mode, s.here, s.pins.len()), (4, true, 1, Some((13000, 17000)), 2));
@@ -144,12 +148,12 @@ fn old_and_strange_saves() {
     assert_eq!(s.pins[1].map, "another");
     // Nothing, a part, too much.
     for text in ["{}", r#"{"version":1}"#, r#"{"version":0,"pins":[{}],"new":[1,2,{"a":null}]}"#] {
-        let mut a = Atlas::new(336, 503, None);
+        let mut a = Atlas::new(WIDE, HIGH, None);
         a.load(serde_json::from_str(text).unwrap()).unwrap();
         a.draw(|_, _| {});
     }
     // Numbers beyond all sense.
-    let mut a = Atlas::new(336, 503, None);
+    let mut a = Atlas::new(WIDE, HIGH, None);
     let far = (i32::MAX, i32::MIN);
     let pins = vec![Pin { map: id.clone(), at: far, note: "x".repeat(500) }; MOST_PINS * 2];
     let wild = atlas_core::saved::Journey { from: atlas_core::saved::Place { at: far, name: String::new() }, step: u32::MAX, ..Default::default() };
@@ -190,7 +194,7 @@ impl Source for Broken {
 fn a_map_that_stops_answering() {
     for left in [2, 3, 5, 9, 17, 40, 90] {
         let Ok(map) = Map::open(Box::new(Broken { left })) else { continue };
-        let mut a = Atlas::new(336, 503, Some(map));
+        let mut a = Atlas::new(WIDE, HIGH, Some(map));
         let mut d = Dice(left as u64);
         for _ in 0..80 {
             a.on_key(key(&mut d));
@@ -203,14 +207,14 @@ fn a_map_that_stops_answering() {
 #[test]
 fn nothing_flashes() {
     let mut a = app();
-    let ink = |a: &Atlas| (0..503).map(|y| a.picture().row(y).iter().map(|w| w.count_ones()).sum::<u32>()).sum::<u32>() as i64;
+    let ink = |a: &Atlas| (0..HIGH).map(|y| a.picture().row(y).iter().map(|w| w.count_ones()).sum::<u32>()).sum::<u32>() as i64;
     let mut last = ink(&a);
     let mut d = Dice(3);
     for _ in 0..40 {
         a.on_key([Key::Left, Key::Right, Key::Up, Key::Down][d.upto(4)]);
         a.draw(|_, _| {});
         let now = ink(&a);
-        assert!((now - last).abs() < 336 * 503 / 4, "{last} dark dots, then {now}");
+        assert!((now - last).abs() < (WIDE * HIGH) as i64 / 4, "{last} dark dots, then {now}");
         last = now;
     }
 }
