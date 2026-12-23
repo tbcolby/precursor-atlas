@@ -218,3 +218,38 @@ fn nothing_flashes() {
         last = now;
     }
 }
+
+/// Pins and places belong to their own map, and a bad file changes nothing.
+#[test]
+fn going_to_another_map_and_back() {
+    let mut a = app();
+    press(&mut a, "lib");
+    press_all(&mut a, &[Key::Enter, Key::Backspace, Key::Left]);
+    let before = a.to_saved();
+    // The same island with another name is another map.
+    let mut other = ORLOCK.to_vec();
+    let n = other.len();
+    other.extend([0; 4]);
+    let mut h = atlas_core::format::Header::read(&other).unwrap();
+    h.length = other.len() as u32;
+    h.id = atlas_core::format::crc32(&other[1024..]);
+    other[..1024].copy_from_slice(&h.write());
+    for bad in [vec![], b"hello".to_vec(), other[..n / 2].to_vec(), { let mut b = other.clone(); b[n / 2] ^= 1; b }] {
+        assert!(Map::whole(bad).is_err());
+    }
+    a.open_map(Some(Map::whole(other.clone()).unwrap()));
+    a.draw(|_, _| {});
+    let there = a.to_saved();
+    assert_ne!(there.map, before.map);
+    assert_eq!(there.elsewhere.len(), 1);
+    a.on_key(Key::Right);
+    let moved = a.to_saved();
+    a.open_map(None);
+    assert_eq!(a.to_saved().centre, before.centre);
+    // Closed while the island was open: the other one still knows its place.
+    let mut b = Atlas::new(WIDE, HIGH, Some(Map::whole(other).unwrap()));
+    b.load(a.to_saved()).unwrap();
+    assert_eq!(b.to_saved().centre, moved.centre);
+    b.open_map(None);
+    assert_eq!(b.to_saved().centre, before.centre);
+}

@@ -5,7 +5,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use crate::canvas::P;
-use crate::format::{Header, Level, Take, ALL_SEA, BLOCK, ENTRY, HEADER, SECTIONS, TILES};
+use crate::format::{crc32, Header, Level, Take, ALL_SEA, BLOCK, ENTRY, HEADER, SECTIONS, TILES};
 
 /// Where a map's bytes are: in the app itself, or in pieces in the device's storage.
 pub trait Source {
@@ -19,6 +19,20 @@ impl Source for &'static [u8] {
     fn read(&mut self, at: u32, out: &mut [u8]) -> bool {
         let at = at as usize;
         match at.checked_add(out.len()).and_then(|end| self.get(at..end)) {
+            Some(b) => {
+                out.copy_from_slice(b);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn size(&mut self) -> u32 { <[u8]>::len(self) as u32 }
+}
+
+impl Source for Vec<u8> {
+    fn read(&mut self, at: u32, out: &mut [u8]) -> bool {
+        match (at as usize).checked_add(out.len()).and_then(|end| self.get(at as usize..end)) {
             Some(b) => {
                 out.copy_from_slice(b);
                 true
@@ -84,6 +98,16 @@ impl Map {
             return Err("Part of this map is missing.");
         }
         Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, reads: Reads::default() })
+    }
+
+    /// A whole file from elsewhere: every byte of it is checked first.
+    pub fn whole(bytes: Vec<u8>) -> Result<Self, &'static str> {
+        let id = Header::read(&bytes)?;
+        match bytes.get(HEADER..id.length as usize) {
+            None => Err("Part of this map is missing."),
+            Some(body) if crc32(body) != id.id => Err("This map file is damaged."),
+            Some(_) => Self::open(Box::new(bytes)),
+        }
     }
 
     /// The level to draw when a dot is `1 << shift` units wide.

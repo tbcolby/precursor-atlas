@@ -237,15 +237,26 @@ impl Kind {
     pub fn is_nature(self) -> bool { (Kind::Water..=Kind::Island).contains(&self) }
 }
 
-pub fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(!0u32, |mut c, &b| {
-        c ^= b as u32;
-        for _ in 0..8 {
+const CRC: [u32; 256] = {
+    let mut t = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
             c = c >> 1 ^ (0xEDB8_8320 & (c & 1).wrapping_neg());
+            k += 1;
         }
-        c
-    })
-}
+        t[i] = c;
+        i += 1;
+    }
+    t
+};
+
+/// Carry a checksum on over more bytes. Begin with 0.
+pub fn crc32_on(crc: u32, bytes: &[u8]) -> u32 { !bytes.iter().fold(!crc, |c, &b| c >> 8 ^ CRC[(c as u8 ^ b) as usize]) }
+
+pub fn crc32(bytes: &[u8]) -> u32 { crc32_on(0, bytes) }
 
 /// Reads numbers off a slice. After the end everything is `None`.
 #[derive(Clone)]

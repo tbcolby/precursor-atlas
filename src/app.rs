@@ -2,6 +2,7 @@
 //! and every dot it draws is in `atlas-core`.
 
 use atlas_core::atlas::{Action, Atlas};
+use atlas_core::map::Map;
 use atlas_core::saved::{LoadError, Saved};
 use gam::menu::Point;
 use precursor_appkit::keys::Key;
@@ -74,6 +75,15 @@ impl App {
             }
         }
         self.last_saved = self.atlas.to_saved();
+    }
+
+    /// Open a finished map file held in memory. If it is no good the one that is
+    /// open stays, and the answer says why.
+    pub fn open_map(&mut self, bytes: Vec<u8>) -> Result<(), &'static str> {
+        let map = Map::whole(bytes)?;
+        self.atlas.open_map(Some(map));
+        self.draw();
+        Ok(())
     }
 
     pub fn attach_pump(&mut self, pump: Pump) { self.pump = Some(pump); }

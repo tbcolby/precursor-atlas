@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 use crate::canvas::P;
 use crate::format::Mode;
 
-pub const VERSION: u32 = 1;
+/// 2: every map keeps its own place.
+pub const VERSION: u32 = 2;
 pub const MOST_PINS: usize = 200;
+pub const MOST_LEFT: usize = 30;
 pub const LONGEST_NOTE: usize = 60;
 
 /// A place someone chose, and what they saw there.
@@ -38,12 +40,24 @@ pub struct Journey {
     pub step: u32,
 }
 
+/// Where one was on a map that isn't open now.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Left {
+    pub map: String,
+    pub centre: Option<P>,
+    pub shift: u8,
+    pub here: Option<P>,
+    pub journey: Option<Journey>,
+}
+
 /// Fields that are missing get their usual value, and unknown ones are passed over,
 /// so what an older version wrote always opens.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub version: u32,
+    /// The map that was open last. The four after it belong to it.
     pub map: String,
     pub centre: Option<P>,
     pub shift: u8,
@@ -53,6 +67,8 @@ pub struct Saved {
     pub here: Option<P>,
     pub journey: Option<Journey>,
     pub pins: Vec<Pin>,
+    /// The same four for other maps, the last one left first.
+    pub elsewhere: Vec<Left>,
     /// The first words have been read.
     pub greeted: bool,
 }

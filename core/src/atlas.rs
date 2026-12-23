@@ -13,13 +13,15 @@ use crate::format::{each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
 use crate::map::Map;
 use crate::route::{self, Edge, Route};
-use crate::saved::{clip, mode, Journey, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_PINS, VERSION};
+use crate::saved::{clip, mode, Journey, Left, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_LEFT, MOST_PINS, VERSION};
 use crate::say;
 use crate::search::{self, Found};
 use crate::view::View;
 
 /// The island that comes with the app, so that it works when first opened.
 pub static ORLOCK: &[u8] = include_bytes!("../maps/orlock.map");
+
+fn orlock() -> Map { Map::open(Box::new(ORLOCK)).expect("the map in the app is tested") }
 
 /// Dots the map moves for an arrow key, and with small steps.
 const STEP: i32 = 64;
@@ -135,6 +137,7 @@ pub struct Atlas {
     pub(crate) mode: Mode,
     pub(crate) here: Option<P>,
     pub(crate) pins: Vec<Pin>,
+    elsewhere: Vec<Left>,
     pub(crate) trip: Option<Trip>,
     pub(crate) typed: String,
     pub(crate) found: Found,
@@ -151,8 +154,7 @@ pub struct Atlas {
 impl Atlas {
     /// With the island that comes with it, or the map given.
     pub fn new(w: i32, h: i32, map: Option<Map>) -> Self {
-        let own = || Map::open(Box::new(ORLOCK)).expect("the map in the app is tested");
-        let map = map.unwrap_or_else(own);
+        let map = map.unwrap_or_else(orlock);
         let (centre, shift) = (map.header.start, map.header.shift);
         Self {
             map,
@@ -173,6 +175,7 @@ impl Atlas {
             mode: Mode::Foot,
             here: None,
             pins: Vec::new(),
+            elsewhere: Vec::new(),
             trip: None,
             typed: String::new(),
             found: Found::default(),
@@ -224,6 +227,7 @@ impl Atlas {
             here: self.here,
             journey: self.trip.as_ref().map(|t| t.journey.clone()),
             pins: self.pins.clone(),
+            elsewhere: self.elsewhere.clone(),
             greeted: self.greeted,
         }
     }
@@ -237,24 +241,57 @@ impl Atlas {
         self.greeted = s.greeted;
         self.pins = s.pins;
         self.version += 1;
+        self.elsewhere = s.elsewhere;
         // The rest means something only on the map it was made with.
-        if s.map == self.map_id() {
-            self.shift = s.shift.min(self.map.widest());
-            if let Some(c) = s.centre {
-                self.centre = c;
-            }
-            self.keep_inside();
-            self.here = s.here;
-            if let Some(j) = s.journey {
-                let step = j.step;
-                if self.travel(j.from, j.to).is_ok() {
-                    if let Some(t) = &mut self.trip {
-                        t.journey.step = step.min(t.route.steps.len() as u32 - 1);
-                    }
+        self.put_away(Left { map: s.map, centre: s.centre, shift: s.shift, here: s.here, journey: s.journey });
+        self.take_out();
+        Ok(())
+    }
+
+    fn put_away(&mut self, left: Left) {
+        if !left.map.is_empty() {
+            self.elsewhere.retain(|l| l.map != left.map);
+            self.elsewhere.insert(0, left);
+            self.elsewhere.truncate(MOST_LEFT);
+        }
+    }
+
+    /// Go where one was on the map that is open now.
+    fn take_out(&mut self) {
+        let id = self.map_id();
+        let Some(i) = self.elsewhere.iter().position(|l| l.map == id) else { return };
+        let l = self.elsewhere.remove(i);
+        self.shift = l.shift.min(self.map.widest());
+        if let Some(c) = l.centre {
+            self.centre = c;
+        }
+        self.keep_inside();
+        self.here = l.here;
+        if let Some(j) = l.journey {
+            let step = j.step;
+            if self.travel(j.from, j.to).is_ok() {
+                if let Some(t) = &mut self.trip {
+                    t.journey.step = step.min(t.route.steps.len() as u32 - 1);
                 }
             }
         }
-        Ok(())
+    }
+
+    /// Open another map, or the island. Where one was on this one is kept.
+    pub fn open_map(&mut self, map: Option<Map>) {
+        let left = Left { map: self.map_id(), centre: Some(self.centre), shift: self.shift, here: self.here, journey: self.trip.take().map(|t| t.journey) };
+        self.put_away(left);
+        self.map = map.unwrap_or_else(orlock);
+        (self.centre, self.shift) = (self.map.header.start, self.map.header.shift);
+        (self.here, self.corner, self.drawn) = (None, None, None);
+        (self.open, self.aim) = (Page::Map, Aim::Look);
+        self.back.clear();
+        self.line.clear();
+        self.typed.clear();
+        self.word.clear();
+        self.found = Found::default();
+        self.version += 1;
+        self.take_out();
     }
 
     // Keys.
