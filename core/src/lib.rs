@@ -11,5 +11,8 @@ mod font_data;
 pub mod format;
 pub mod label;
 pub mod map;
+pub mod route;
+pub mod search;
 pub mod signs;
+pub mod stream;
 pub mod view;
