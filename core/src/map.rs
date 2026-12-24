@@ -5,7 +5,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use crate::canvas::P;
-use crate::format::{crc32, Header, Level, Take, ALL_SEA, BLOCK, ENTRY, HEADER, SECTIONS, TILES};
+use crate::format::{crc32, part, Header, Level, Take, ALL_SEA, BLOCK, ENTRY, HEADER, TILES};
 
 /// Where a map's bytes are: in the app itself, or in pieces in the device's storage.
 pub trait Source {
@@ -49,8 +49,11 @@ const PAGE: usize = 4096;
 const PAGES: usize = 8;
 /// The same while a way is looked for, and no tiles are held.
 const MOST_PAGES: usize = 12;
+/// And for rides, where the ways to 32 stops are looked for, all over the same ground: with
+/// 20 pages that reads three times as much as with these.
+const RIDE_PAGES: usize = 28;
 /// Bytes of tiles kept. A screen in the middle of a town needs about this much.
-const TILE_BYTES: usize = 48 * 1024;
+const TILE_BYTES: usize = 40 * 1024;
 
 struct Page {
     number: u32,
@@ -58,18 +61,41 @@ struct Page {
     bytes: Vec<u8>,
 }
 
+/// A tile in two halves: roads and houses, the greater part of a town, are wanted
+/// only when new ground comes into view, and everything else for each picture.
 struct Kept {
     key: (u8, u16, u16),
+    bulk: bool,
     used: u32,
     tile: Tile,
 }
 
-/// The bytes of a tile and where it is.
+/// Half a tile and where it is.
 #[derive(Clone)]
 pub struct Tile {
     pub bytes: Rc<[u8]>,
     pub origin: P,
     pub sea: bool,
+}
+
+/// Where the houses and roads of a tile begin and end. They stand side by side.
+fn bulk_of(bytes: &[u8]) -> (usize, usize) {
+    let mut t = Take::new(bytes);
+    let mut found: Option<(usize, usize)> = None;
+    loop {
+        let from = bytes.len() - t.left.len();
+        let (Some(kind), Some(n)) = (t.u8(), t.var()) else { break };
+        if t.bytes(n as usize).is_none() {
+            break;
+        }
+        let to = bytes.len() - t.left.len();
+        match (&mut found, matches!(kind, part::BUILDING | part::ROAD)) {
+            (None, true) => found = Some((from, to)),
+            (Some(f), true) if f.1 == from => f.1 = to,
+            _ => {}
+        }
+    }
+    found.unwrap_or((bytes.len(), bytes.len()))
 }
 
 /// What has been read, for the curious and for the tests.
@@ -78,6 +104,8 @@ pub struct Reads {
     pub tiles: u32,
     pub pages: u32,
     pub bytes: u32,
+    /// Reads that didn't work.
+    pub failed: u32,
 }
 
 pub struct Map {
@@ -86,8 +114,11 @@ pub struct Map {
     pages: Vec<Page>,
     tiles: Vec<Kept>,
     clock: u32,
-    /// No pictures of the ground are wanted, so pages may have their room.
-    searching: bool,
+    /// Where the clock stood when this picture was begun.
+    picture: u32,
+    /// How many pages there may be. More than `PAGES` while no pictures of the ground
+    /// are wanted, and they may have their room.
+    room: usize,
     pub reads: Reads,
 }
 
@@ -101,7 +132,7 @@ impl Map {
         if source.size() < header.length {
             return Err("Part of this map is missing.");
         }
-        Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, searching: false, reads: Reads::default() })
+        Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, picture: 0, room: PAGES, reads: Reads::default() })
     }
 
     /// A whole file from elsewhere: every byte of it is checked first.
@@ -123,15 +154,23 @@ impl Map {
     /// Zoomed out as far as there are tiles for.
     pub fn widest(&self) -> u8 { self.header.levels.last().map_or(8, |l| l.hi) }
 
-    /// `None`: nothing there, or it can't be read.
-    pub fn tile(&mut self, level: u8, col: i32, row: i32) -> Option<Tile> {
+    /// From here on what was used for the last picture may go.
+    pub fn new_picture(&mut self) { self.picture = self.clock; }
+
+    /// A tile without its roads and houses. `None`: nothing there, or it can't be read.
+    pub fn tile(&mut self, level: u8, col: i32, row: i32) -> Option<Tile> { self.half(level, col, row, false) }
+
+    /// Only the roads and houses of a tile.
+    pub fn bulk(&mut self, level: u8, col: i32, row: i32) -> Option<Tile> { self.half(level, col, row, true) }
+
+    fn half(&mut self, level: u8, col: i32, row: i32, bulk: bool) -> Option<Tile> {
         let l = *self.header.levels.get(level as usize)?;
         if col < 0 || row < 0 || col >= l.cols as i32 || row >= l.rows as i32 {
             return None;
         }
         self.clock += 1;
         let key = (level, col as u16, row as u16);
-        if let Some(k) = self.tiles.iter_mut().find(|k| k.key == key) {
+        if let Some(k) = self.tiles.iter_mut().find(|k| k.key == key && k.bulk == bulk) {
             k.used = self.clock;
             return Some(k.tile.clone());
         }
@@ -145,38 +184,56 @@ impl Map {
         let entry = self.get::<ENTRY>(TILES, block.checked_add((r % BLOCK * BLOCK + c % BLOCK) * ENTRY as u32)?)?;
         let mut t = Take::new(&entry);
         let (at, n) = (t.u32()?, t.u16()? as usize);
-        let tile = match at {
+        let half = |bytes: &[&[u8]], sea| Tile { bytes: bytes.concat().into(), origin, sea };
+        let [rest, heavy] = match at {
             0 => return None,
-            ALL_SEA => Tile { bytes: Rc::from(&[][..]), origin, sea: true },
+            ALL_SEA => [half(&[], true), half(&[], true)],
             _ => {
                 let start = self.place(TILES, at, n)?;
                 let mut bytes = alloc::vec![0; n];
                 self.reads.tiles += 1;
                 self.reads.bytes += n as u32;
                 if !self.source.read(start, &mut bytes) {
+                    self.reads.failed += 1;
                     return None;
                 }
-                Tile { bytes: bytes.into(), origin, sea: false }
+                let (a, b) = bulk_of(&bytes);
+                [half(&[&bytes[..a], &bytes[b..]], false), half(&[&bytes[a..b]], false)]
             }
         };
         // A search is over: its pages go.
-        if core::mem::take(&mut self.searching) && self.pages.len() > PAGES {
+        if core::mem::replace(&mut self.room, PAGES) > PAGES && self.pages.len() > PAGES {
             self.pages.sort_by_key(|p| core::cmp::Reverse(p.used));
             self.pages.truncate(PAGES);
             self.pages.shrink_to_fit();
         }
-        let mut total = n + self.tiles.iter().map(|k| k.tile.bytes.len() + 48).sum::<usize>();
-        while total > TILE_BYTES && !self.tiles.is_empty() {
-            let old = (0..self.tiles.len()).min_by_key(|&i| self.tiles[i].used).unwrap_or(0);
-            total -= self.tiles.swap_remove(old).tile.bytes.len() + 48;
+        let out = if bulk { heavy.clone() } else { rest.clone() };
+        self.keep(key, false, rest);
+        self.keep(key, true, heavy);
+        Some(out)
+    }
+
+    /// Keep half a tile if there is room, or if something of an older picture can go
+    /// for it. Throwing out what this picture still needs would only mean that it is
+    /// read again a moment later.
+    fn keep(&mut self, key: (u8, u16, u16), bulk: bool, tile: Tile) {
+        if self.tiles.iter().any(|k| k.key == key && k.bulk == bulk) {
+            return;
         }
-        self.tiles.push(Kept { key, used: self.clock, tile: tile.clone() });
-        Some(tile)
+        let size = |t: &Tile| t.bytes.len() + 48;
+        let mut total = size(&tile) + self.tiles.iter().map(|k| size(&k.tile)).sum::<usize>();
+        while total > TILE_BYTES {
+            // Roads and houses first, for they have been drawn.
+            let may = |k: &Kept| k.used <= self.picture || k.bulk && !bulk;
+            let Some(i) = (0..self.tiles.len()).filter(|&i| may(&self.tiles[i])).min_by_key(|&i| (!self.tiles[i].bulk, self.tiles[i].used)) else { return };
+            total -= size(&self.tiles.swap_remove(i).tile);
+        }
+        self.tiles.push(Kept { key, bulk, used: self.clock, tile });
     }
 
     /// Where `n` bytes at `at` of a section are in the file.
     fn place(&self, section: usize, at: u32, n: usize) -> Option<u32> {
-        let (start, len) = *self.header.sections.get(section.min(SECTIONS))?;
+        let (start, len) = *self.header.sections.get(section)?;
         (at.checked_add(n as u32)? <= len).then(|| start + at)
     }
 
@@ -213,7 +270,7 @@ impl Map {
         let at = number * PAGE as u32;
         let n = self.header.length.saturating_sub(at).min(PAGE as u32) as usize;
         // The oldest page's memory is used again.
-        let mut bytes = if self.pages.len() < if self.searching { MOST_PAGES } else { PAGES } {
+        let mut bytes = if self.pages.len() < self.room {
             Vec::with_capacity(PAGE)
         } else {
             let old = (0..self.pages.len()).min_by_key(|&i| self.pages[i].used)?;
@@ -224,6 +281,7 @@ impl Map {
         self.reads.pages += 1;
         self.reads.bytes += n as u32;
         if n == 0 || !self.source.read(at, &mut bytes) {
+            self.reads.failed += 1;
             return None;
         }
         self.pages.push(Page { number, used: self.clock, bytes });
@@ -236,7 +294,14 @@ impl Map {
     /// The same, and more pages are kept until the next picture: ways are looked for.
     pub fn for_ways(&mut self) {
         self.forget_tiles();
-        self.searching = true;
+        self.room = MOST_PAGES;
+        self.pages.truncate(MOST_PAGES);
+    }
+
+    /// And still more, for rides.
+    pub fn for_rides(&mut self) {
+        self.forget_tiles();
+        self.room = RIDE_PAGES;
     }
 
     /// Let go of what is kept.

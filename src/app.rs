@@ -94,8 +94,11 @@ impl App {
                 // The map that was open last, if it is here now.
                 let wanted = Some(if saved.last.is_empty() { &saved.map } else { &saved.last }).filter(|id| !id.is_empty() && Atlas::is_other(id));
                 let map = wanted.map(|id| self.stored(id));
-                if let Some(Ok(map)) = map {
+                if let Some(Ok((map, checked))) = map {
                     self.atlas = new(Some(map));
+                    if !checked {
+                        self.atlas.not_checked();
+                    }
                 } else if map.is_some() {
                     self.atlas.trouble("The map you had open isn't here now. This is the island.");
                 }
@@ -121,9 +124,11 @@ impl App {
         self.last_saved = self.atlas.to_saved();
     }
 
-    fn stored(&self, id: &str) -> Result<Map, &'static str> {
+    /// A map from storage, and whether it was ever checked.
+    fn stored(&self, id: &str) -> Result<(Map, bool), &'static str> {
         let pieces = Pieces::open(self.disk.clone(), id).ok_or("That map isn't all here. Is its compartment open?")?;
-        Map::open(Box::new(pieces))
+        let checked = pieces.checked;
+        Map::open(Box::new(pieces)).map(|m| (m, checked))
     }
 
     /// Open a finished map file held in memory, and put it with the others. If it is
@@ -168,7 +173,13 @@ impl App {
             }
             Order::Open(None) => self.atlas.open_map(None),
             Order::Open(Some(id)) => match self.stored(&id) {
-                Ok(map) => self.atlas.open_map(Some(map)),
+                Ok((map, checked)) => {
+                    self.atlas.open_map(Some(map));
+                    if !checked {
+                        self.atlas.not_checked();
+                        self.make_sure();
+                    }
+                }
                 Err(why) => self.atlas.tell(why),
             },
             Order::Remove(id) => {
@@ -204,7 +215,19 @@ impl App {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn attach_far(&mut self, far: Far) { self.far = Some(far); }
+    pub fn attach_far(&mut self, far: Far) {
+        self.far = Some(far);
+        self.make_sure();
+    }
+
+    /// Have the map that is open checked, if that was never done: the battery may have
+    /// run out before.
+    fn make_sure(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let (Some(id), Some(far)) = (self.atlas.to_check(), &mut self.far) {
+            far.check(id);
+        }
+    }
 
     /// Something happened on the line. True if there is something to draw.
     #[cfg(not(target_family = "wasm"))]

@@ -30,6 +30,8 @@ pub struct Counter {
     say: Arc<dyn Fn(&str) + Send + Sync>,
     maker: Arc<Mutex<Option<JoinHandle<()>>>>,
     walk: Option<String>,
+    /// A timetable to put on every map that it covers.
+    times: Option<String>,
     /// Where walks from the Precursor are kept.
     folder: PathBuf,
 }
@@ -42,9 +44,11 @@ fn file_name(name: &str) -> String {
 }
 
 impl Counter {
-    pub fn new(web: Web, say: impl Fn(&str) + Send + Sync + 'static) -> Self { Self { now: Arc::default(), web: Arc::new(web), say: Arc::new(say), maker: Arc::default(), walk: None, folder: ".".into() } }
+    pub fn new(web: Web, say: impl Fn(&str) + Send + Sync + 'static) -> Self { Self { now: Arc::default(), web: Arc::new(web), say: Arc::new(say), maker: Arc::default(), walk: None, times: None, folder: ".".into() } }
 
     pub fn folder(self, folder: PathBuf) -> Self { Self { folder, ..self } }
+
+    pub fn times(self, times: Option<String>) -> Self { Self { times, ..self } }
 
     /// Offer a GPX file, thinner if it is long. Gives the name of the walk.
     pub fn offer_walk(&mut self, text: &str) -> Result<String, String> {
@@ -64,7 +68,17 @@ impl Counter {
     }
 
     /// Offer a finished map.
-    pub fn offer(&self, map: Vec<u8>) -> Result<Card, String> {
+    pub fn offer(&self, mut map: Vec<u8>) -> Result<Card, String> {
+        if let Some(path) = &self.times {
+            match atlas_bake::gtfs::add(map.clone(), path) {
+                Ok((with, added, table)) => {
+                    map = with;
+                    (self.say)(&format!("Buses and trains: {} stops, {} lines. {}", added.stops, added.lines, atlas_bake::gtfs::until(&table)));
+                }
+                // A map without them is better than none.
+                Err(why) => (self.say)(&format!("No buses and trains on this map. {why}")),
+            }
+        }
         let made = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let c = card(&map, made)?;
         self.set(Now::Ready(c.clone(), map));

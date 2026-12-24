@@ -19,6 +19,13 @@ const PAGES: u32 = 128;
 /// Names looked at for a second word.
 const CHECKS: usize = 3000;
 
+/// What people type, and the word for it in the index.
+#[rustfmt::skip]
+const SAME: [(&str, &str); 17] = [
+    ("atm", "cash"), ("bar", "pub"), ("bathroom", "toilets"), ("bike", "bicycle"), ("campground", "campsite"), ("cinema", "theatre"), ("coffee", "cafe"), ("drugstore", "pharmacy"),
+    ("fountain", "drinking"), ("groceries", "food"), ("grocery", "food"), ("harbor", "harbour"), ("movies", "theatre"), ("overlook", "viewpoint"), ("restroom", "toilets"), ("supermarket", "food"), ("theater", "theatre"),
+];
+
 /// The words of a text, in small letters without accents.
 pub fn words(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -249,7 +256,9 @@ pub fn find(map: &mut Map, text: &str, near: P, most: usize, only: impl Fn(Kind)
     let mut parts: Vec<(Vec<String>, u32)> = Vec::new();
     for t in &typed {
         let mut forms = alloc::vec![t.clone()];
-        let mut n = count(map, t, &mut out.more);
+        forms.extend(SAME.iter().filter(|s| t.len() > 2 && s.0.starts_with(t.as_str()) && !s.1.starts_with(t.as_str())).map(|s| s.1.into()));
+        forms.dedup();
+        let mut n: u32 = forms.iter().map(|f| count(map, f, &mut out.more)).sum();
         if n == 0 {
             forms = guesses(map, t);
             out.guessed |= !forms.is_empty();
@@ -307,7 +316,7 @@ pub fn find(map: &mut Map, text: &str, near: P, most: usize, only: impl Fn(Kind)
             let Some(r) = record(map, c.id) else { continue };
             let mut have = words(&r.name);
             if r.kind != Kind::Street {
-                have.extend(words(r.kind.name()));
+                have.extend(words(r.kind.word()));
             }
             if parts.iter().all(|(forms, _)| forms.iter().any(|f| have.iter().any(|h| h.starts_with(f.as_str())))) {
                 // A town's name helps to choose, but isn't needed.

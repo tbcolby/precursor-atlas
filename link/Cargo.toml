@@ -1,6 +1,6 @@
 [package]
 name = "atlas-link"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "How a map goes from a computer to Atlas: the encrypted line, what is said on it, and both ends"
 license = "Apache-2.0"

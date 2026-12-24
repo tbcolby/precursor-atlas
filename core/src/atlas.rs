@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use precursor_appkit_core::keys::Key;
 
 use crate::canvas::{changes, distance, Canvas, Rect, P};
+use crate::country::ways;
 use crate::draw::Artist;
 use crate::format::{each_height, each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
@@ -17,7 +18,8 @@ use crate::hours::Hours;
 use crate::maps::{Form, Line, Order, Want};
 use crate::near::Near;
 use crate::nearby::Row;
-use crate::route::{self, Edge, Route};
+use crate::rides::{Buses, Going};
+use crate::route::{self, Edge, Route, Spot};
 use crate::saved::{clip, mode, sound, Journey, KeptTrip, Left, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_LEFT, MOST_PINS, MOST_TRIPS, VERSION};
 use crate::say;
 use crate::search::{self, Found};
@@ -72,12 +74,16 @@ pub(crate) enum Do {
     Measure,
     AddStop,
     Hours(u32),
+    /// What leaves from here, or the stops around it.
+    Board,
+    Buses,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Item {
     Find,
     Near,
+    Buses,
     Way,
     Where,
     Pins,
@@ -86,13 +92,14 @@ pub(crate) enum Item {
     Maps,
     Trips,
     Looks,
-    Units,
+    Settings,
     Help,
     About,
     Leave,
 }
 
-pub(crate) const MENU: [Item; 14] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Trips, Item::Looks, Item::Units, Item::Help, Item::About, Item::Leave];
+/// New ones go behind the old, for fingers remember the way.
+pub(crate) const MENU: [Item; 15] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Trips, Item::Looks, Item::Settings, Item::Buses, Item::Help, Item::About, Item::Leave];
 
 /// Ways to say where one starts.
 pub(crate) const STARTS: [&str; 3] = ["Two streets that cross", "Find a name", "Point to it on the map"];
@@ -108,6 +115,8 @@ pub(crate) enum Page {
     Near { group: usize, only_open: bool, list: Vec<Row>, sel: usize },
     /// When a place is open.
     Hours { name: String, hours: Hours },
+    /// Stops, and what leaves from them.
+    Buses(Buses),
     /// "Where are you?"
     Ask { sel: usize },
     /// Streets that meet the one chosen.
@@ -125,6 +134,8 @@ pub(crate) enum Page {
     Plan { sel: usize },
     /// How long a round walk should be.
     Round,
+    /// Miles and hours.
+    Settings { sel: usize },
     /// Which way to draw the map, seen on the map itself, and which it was before.
     Looks { was: Look },
     /// What to call a trip that is kept.
@@ -157,6 +168,8 @@ pub(crate) struct Corner {
 pub struct Atlas {
     pub(crate) map: Map,
     pub(crate) artist: Artist,
+    /// The street nearest to a point, within a distance, as it was looked up last.
+    pub(crate) nearest: Option<(P, i32, Option<Spot>)>,
     /// Being drawn, on the glass, and the map alone.
     pub(crate) page: Canvas,
     shown: Canvas,
@@ -174,7 +187,11 @@ pub struct Atlas {
     back: Vec<(P, u8)>,
     pub(crate) small: bool,
     pub(crate) look: Look,
+    /// Chosen: 0 by the place, 1 miles or 12 hours, 2 kilometers or 24.
+    pub(crate) units: [u8; 2],
+    /// What that comes to on this map.
     pub(crate) miles: bool,
+    pub(crate) twelve: bool,
     pub(crate) mode: Mode,
     pub(crate) here: Option<P>,
     pub(crate) pins: Vec<Pin>,
@@ -184,6 +201,8 @@ pub struct Atlas {
     pub(crate) shelf_silent: bool,
     pub(crate) order: Option<Order>,
     pub(crate) far: Line,
+    /// The map that is open hasn't been read back from storage yet.
+    pub(crate) unchecked: bool,
     pub(crate) form: Form,
     /// The map chosen last, open or not, and the computer called last.
     pub(crate) last: String,
@@ -203,6 +222,11 @@ pub struct Atlas {
     /// Minutes since Monday by the device's clock, and the ones asked about instead.
     pub(crate) clock: Option<u32>,
     pub(crate) when: Option<u32>,
+    /// The same in minutes since 1970, for timetables.
+    pub(crate) now: Option<u64>,
+    pub(crate) asked: Option<u64>,
+    /// The ride that was looked up last.
+    pub(crate) going: Option<Going>,
     /// Said once, at the foot of the page, until the next key.
     pub(crate) word: String,
     /// Something about storage that stays until it is settled.
@@ -215,9 +239,10 @@ impl Atlas {
     pub fn new(w: i32, h: i32, map: Option<Map>) -> Self {
         let map = map.unwrap_or_else(orlock);
         let (centre, shift, last) = (map.header.start, map.header.shift, format!("{:08x}", map.header.id));
-        Self {
+        let mut new = Self {
             map,
             artist: Artist::new(w, h),
+            nearest: None,
             page: Canvas::new(w, h),
             shown: Canvas::new(w, h),
             land: Canvas::new(w, h),
@@ -230,7 +255,9 @@ impl Atlas {
             shift,
             back: Vec::new(),
             small: false,
+            units: [0; 2],
             miles: false,
+            twelve: false,
             look: Look::default(),
             mode: Mode::Foot,
             here: None,
@@ -240,6 +267,7 @@ impl Atlas {
             shelf_silent: false,
             order: None,
             far: Line::Idle,
+            unchecked: false,
             form: Form::default(),
             last,
             computer: String::new(),
@@ -255,10 +283,15 @@ impl Atlas {
             greeted: false,
             clock: None,
             when: None,
+            now: None,
+            asked: None,
+            going: None,
             word: String::new(),
             trouble: String::new(),
             placed: Vec::new(),
-        }
+        };
+        new.settle_units();
+        new
     }
 
     /// The canvas may have another size after a change of focus.
@@ -287,6 +320,28 @@ impl Atlas {
         all
     }
 
+    /// Miles or kilometers, 12 hours or 24, by choice or by where the map is.
+    pub(crate) fn settle_units(&mut self) {
+        let h = &self.map.header;
+        let there = h.corner.map(|c| ways(c.globe((h.min.0 / 2 + h.max.0 / 2, h.centre_row())))).unwrap_or_default();
+        let choose = |n: u8, there: bool| if n == 0 { there } else { n == 1 };
+        (self.miles, self.twelve) = (choose(self.units[0], there.miles), choose(self.units[1], there.twelve));
+        self.version += 1;
+    }
+
+    fn on_settings(&mut self, key: Key, mut sel: usize) {
+        match key {
+            Key::Up => sel = sel.saturating_sub(1),
+            Key::Down => sel = (sel + 1).min(self.units.len() - 1),
+            Key::Right | Key::Enter => self.units[sel] = (self.units[sel] + 1) % 3,
+            Key::Left => self.units[sel] = (self.units[sel] + 2) % 3,
+            Key::Backspace => return,
+            _ => {}
+        }
+        self.settle_units();
+        self.open = Page::Settings { sel };
+    }
+
     fn set_look(&mut self, look: Look) {
         if self.look != look {
             self.look = look;
@@ -302,7 +357,9 @@ impl Atlas {
             map: self.map_id(),
             centre: Some(self.centre),
             shift: self.shift,
-            miles: self.miles,
+            miles: self.units[0] == 1,
+            units: self.units[0],
+            clock: self.units[1],
             look: self.look as u8,
             mode: self.mode as u8,
             here: self.here,
@@ -325,7 +382,8 @@ impl Atlas {
         let now = crate::maps::island_id();
         let names = [&mut s.map, &mut s.last].into_iter().chain(s.pins.iter_mut().map(|p| &mut p.map)).chain(s.elsewhere.iter_mut().map(|l| &mut l.map)).chain(s.trips.iter_mut().map(|t| &mut t.map));
         names.filter(|n| crate::maps::OLD_ISLANDS.contains(&n.as_str())).for_each(|n| n.clone_from(&now));
-        self.miles = s.miles;
+        self.units = [if s.units == 0 && s.miles { 1 } else { s.units }, s.clock].map(|u| if u > 2 { 0 } else { u });
+        self.settle_units();
         self.look = Look::from(s.look);
         self.mode = mode(s.mode);
         self.greeted = s.greeted;
@@ -373,20 +431,29 @@ impl Atlas {
 
     /// Open another map, or the island. Where one was on this one is kept.
     pub fn open_map(&mut self, map: Option<Map>) {
+        self.unchecked = false;
         let left = Left { map: self.map_id(), centre: Some(self.centre), shift: self.shift, here: self.here, journey: self.trip.take().map(|t| t.journey), plan: core::mem::take(&mut self.plan.places), home: self.plan.home };
         self.put_away(left);
         self.map = map.unwrap_or_else(orlock);
         (self.centre, self.shift) = (self.map.header.start, self.map.header.shift);
-        (self.here, self.corner, self.drawn) = (None, None, None);
+        (self.here, self.corner, self.drawn, self.nearest) = (None, None, None, None);
+        self.artist.forget();
         (self.open, self.aim) = (Page::Map, Aim::Look);
         self.back.clear();
         self.line.clear();
         self.typed.clear();
         self.word.clear();
         self.found = Found::default();
-        self.version += 1;
+        (self.going, self.asked) = (None, None);
+        self.settle_units();
         self.take_out();
     }
+
+    /// The map that is open was stored, but nobody has made sure of it.
+    pub fn not_checked(&mut self) { self.unchecked = true; }
+
+    /// Its id, if somebody should.
+    pub fn to_check(&self) -> Option<String> { (self.unchecked && !matches!(self.far, Line::Checking { .. })).then(|| self.map_id()) }
 
     // Keys.
 
@@ -432,6 +499,7 @@ impl Atlas {
             Page::Find { sel } => self.on_find(key, sel),
             Page::Kinds { nearest, sel } => self.on_kinds(key, nearest, sel),
             Page::Near { group, only_open, list, sel } => self.on_near(key, group, only_open, list, sel),
+            Page::Buses(b) => self.on_buses(key, b),
             Page::Ask { sel } => self.on_ask(key, sel),
             Page::Cross { street, list, sel } => self.on_cross(key, street, list, sel),
             Page::Menu { sel } => return self.on_menu(key, sel),
@@ -444,6 +512,7 @@ impl Atlas {
             Page::Trips { sel } => self.on_trips(key, sel),
             Page::Plan { sel } => self.on_plan(key, sel),
             Page::Round => self.on_round(key),
+            Page::Settings { sel } => self.on_settings(key, sel),
             Page::Looks { was } => {
                 let n = self.look as u8;
                 match key {
@@ -587,7 +656,12 @@ impl Atlas {
                 });
             }
         }
-        let street = route::nearest(&mut self.map, at, dots(NEAR, self.shift), |_| true);
+        let reach = dots(NEAR, self.shift);
+        let street = match self.nearest {
+            Some((a, r, s)) if (a, r) == (at, reach) => s,
+            _ => route::nearest(&mut self.map, at, reach, |_| true),
+        };
+        self.nearest = Some((at, reach, street));
         let edge = street.and_then(|s| route::edge(&mut self.map, s.edge));
         let record = edge.as_ref().and_then(|e| e.name).and_then(|n| search::record(&mut self.map, n));
         let town = record.as_ref().and_then(|r| r.town).map(|t| search::name_of(&mut self.map, t)).unwrap_or_default();
@@ -638,8 +712,16 @@ impl Atlas {
             list.insert(3, Do::Unpin);
         }
         list.push(Do::AddStop);
-        if let Some(h) = near.and_then(|n| n.hours) {
+        if let Some(h) = near.as_ref().and_then(|n| n.hours) {
             list.push(Do::Hours(h));
+        }
+        if self.has_times() {
+            // At a stop that is what one wants to know.
+            if near.is_some_and(|n| matches!(n.kind, Kind::Station | Kind::BusStop | Kind::FerryPort)) {
+                list.insert(0, Do::Board);
+            } else {
+                list.push(Do::Buses);
+            }
         }
         self.open = Page::Card { place, line, list, sel: 0 };
     }
@@ -671,6 +753,11 @@ impl Atlas {
                     }
                     Do::IAmHere => self.i_am_at(&place),
                     Do::AddStop => self.add_stop(place),
+                    Do::Board => self.board_at(place.at),
+                    Do::Buses => {
+                        self.centre = place.at;
+                        self.open_buses();
+                    }
                     Do::Hours(id) => self.open_hours(place.name, id),
                     Do::Measure => {
                         self.line = alloc::vec![place.at];
@@ -703,6 +790,7 @@ impl Atlas {
 
     fn look(&mut self) {
         // The search needs the room more.
+        self.artist.forget();
         self.map.forget_tiles();
         let streets = self.streets_only();
         self.found = search::find(&mut self.map, &self.typed, self.centre, HITS, |k| !streets || k == Kind::Street);
@@ -898,6 +986,7 @@ impl Atlas {
 
     fn set_out(&mut self, journey: Journey) -> Result<(), String> {
         // Pictures of the map can be read again; a search needs the room.
+        self.artist.forget();
         self.map.for_ways();
         let m = self.mode;
         let (route, ends) = if journey.line.is_empty() {
@@ -980,6 +1069,7 @@ impl Atlas {
                     self.go(j, false);
                 }
             }
+            Key::Char('b' | 'B') if self.has_times() => self.ride(),
             Key::Char('n' | 'N') => self.another(),
             Key::Char('s' | 'S') => self.keep_trip(),
             Key::Char('g' | 'G') => self.give(),
@@ -1167,6 +1257,7 @@ impl Atlas {
                         self.find("");
                     }
                     Item::Near => self.open_kinds(),
+                    Item::Buses => self.open_buses(),
                     Item::Way => self.way_key(),
                     Item::Where => {
                         self.aim = Aim::Here { to: None, walk: false };
@@ -1184,10 +1275,7 @@ impl Atlas {
                     Item::Maps => self.open_maps(),
                     Item::Trips => self.open = Page::Trips { sel: 0 },
                     Item::Looks => self.open = Page::Looks { was: self.look },
-                    Item::Units => {
-                        self.miles = !self.miles;
-                        self.open = Page::Menu { sel };
-                    }
+                    Item::Settings => self.open = Page::Settings { sel: 0 },
                     Item::Help => self.open = Page::Help { page: 0 },
                     Item::About => self.open = Page::About,
                     Item::Leave => return Action::Leave,

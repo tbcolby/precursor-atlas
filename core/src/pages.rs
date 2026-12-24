@@ -21,7 +21,7 @@ pub(crate) const EDGE: i32 = 12;
 const ROW: i32 = 26;
 pub(crate) const TALL: i32 = 38;
 
-pub(crate) const HELP: [(&str, &[(&str, &str)]); 7] = [
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 8] = [
     ("On the map", &[
         ("Arrows", "move the map"),
         ("+ and -", "nearer and further"),
@@ -45,17 +45,25 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 7] = [
     ("Finding", &[
         ("lib", "the first letters are enough, nearest first"),
         ("lantren", "one wrong letter is forgiven"),
-        ("cafe harbour", "two words, in any order"),
-        ("14 mill lane", "a house. If the number isn't on the map, the place between its neighbours."),
+        ("cafe harbor", "two words, in any order"),
+        ("14 mill lane", "a house. If the number isn't on the map, the place between its neighbors."),
         ("pharmacy", "what a place is works too"),
     ]),
     ("What's near", &[
-        ("F1", "What's near: water, toilets, food and more. The list begins at the cross."),
+        ("F1", "What's near: water, restrooms, food and more. The list begins at the cross."),
         ("Enter", "the nearest of a kind, then one of them on the map"),
         ("O", "only what is open, and back to all"),
         ("Left Right", "an hour earlier or later, to see what is open then"),
         ("N", "now again"),
         ("", "Hours not known means that nobody has told the map. It never guesses."),
+    ]),
+    ("Buses and trains", &[
+        ("F1, Buses", "the stops around the cross. Enter on one: what leaves next. Enter again: where it goes, and when."),
+        ("F3, then B", "the way you have, by bus and train, with up to two changes and the walks between"),
+        ("Left Right", "at a stop, an hour earlier or later. On a ride, the one before and the one after."),
+        ("N", "now again"),
+        ("Enter", "on a walk, the way to the stop. On a ride, its stops."),
+        ("", "Only maps with a timetable have this. It is a plan: Atlas can't know what is late, and tells you when the plan has run out."),
     ]),
     ("On the way", &[
         ("Enter", "at each corner, for the next turn"),
@@ -70,12 +78,12 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 7] = [
         ("", "The map can't tell where you are. It knows only what you say."),
     ]),
     ("Trips", &[
-        ("F1, Trips", "several stops, a round walk, and the trips you kept"),
+        ("F1, Trips", "several stops, a loop walk, and the trips you kept"),
         ("A", "one more stop. On the map, Enter on a place offers it too."),
         ("O", "in the best order, or in the order of the list"),
         ("H", "back to the start at the end, or not"),
-        ("Left Right", "on the list, move a stop up and down. On the page of a round walk, make it shorter or longer."),
-        ("N", "with a round walk on the map, another one of the same length"),
+        ("Left Right", "on the list, move a stop up and down. On the page of a loop walk, make it shorter or longer."),
+        ("N", "with a loop walk on the map, another one of the same length"),
         ("", "Walks from other maps come as GPX files. On your computer: atlas-send walk.gpx --lan. Here: Trips, Get a walk."),
     ]),
     ("Other maps", &[
@@ -261,6 +269,8 @@ impl Atlas {
                 Do::IAmHere => "I am here",
                 Do::Measure => "Measure from here",
                 Do::AddStop => "Add it to a trip",
+                Do::Board => "What leaves next",
+                Do::Buses => "Buses and trains near it",
                 Do::Hours(_) => "When it is open",
             };
             let y = top + 50 + i as i32 * 22;
@@ -271,7 +281,8 @@ impl Atlas {
     }
 
     fn paint_route(&mut self) -> i32 {
-        let top = self.panel(92);
+        let ride = self.has_times();
+        let top = self.panel(if ride { 108 } else { 92 });
         let miles = self.miles;
         let Some(t) = &self.trip else { return top };
         let c = &mut self.page;
@@ -292,6 +303,9 @@ impl Atlas {
                 PLAIN_TEXT.text(c, EDGE + i as i32 * (room / 4 + 2), top + 62 + row as i32 * 16, k);
             }
         }
+        if ride {
+            PLAIN_TEXT.text(c, EDGE, top + 94, "B by bus and train");
+        }
         top
     }
 
@@ -306,6 +320,33 @@ impl Atlas {
         }
         foot(c, &["Up Down look", "Enter keep it", "Backspace as it was"]);
         top
+    }
+
+    fn paint_settings(&mut self, sel: usize) {
+        head(&mut self.page, "Settings");
+        let there = |yes, a: &str, b: &str| format!("As people do there: {}", if yes { a } else { b });
+        let rows = [
+            ("Distances", match self.units[0] {
+                0 => there(self.miles, "miles and feet", "kilometers"),
+                1 => "Miles and feet, everywhere".into(),
+                _ => "Kilometers, everywhere".into(),
+            }),
+            ("Hours", match self.units[1] {
+                0 => there(self.twelve, "6 pm", "18:00"),
+                1 => "6 pm, everywhere".into(),
+                _ => "18:00, everywhere".into(),
+            }),
+        ];
+        let c = &mut self.page;
+        let mut y = 40;
+        for (i, (name, now)) in rows.iter().enumerate() {
+            chosen(c, Rect::new(4, y, c.w - 5, y + 40), i == sel);
+            TITLE.text(c, EDGE + 6, y + 5, name);
+            PLAIN_TEXT.text(c, EDGE + 6, y + 23, now);
+            y += 44;
+        }
+        PLAIN_TEXT.wrap(c, EDGE, y + 8, c.w - 2 * EDGE, 3, "\"There\" is the place of the map that is open. Each map can be another country.");
+        foot(c, &["Left Right change", "Up Down line", "Backspace the map"]);
     }
 
     fn paint_measure(&mut self) -> i32 {
@@ -329,17 +370,17 @@ impl Atlas {
         // Millimetres in 1024 dots.
         let mm = (h.scale_at(self.centre.1) as u64) << view.shift << 2;
         let (steps, text): (&[u64], fn(u64) -> String) = if self.miles {
-            (&[50, 100, 200, 440, 880, 1760, 3520, 8800, 17_600, 35_200, 88_000, 176_000], |y| match y {
-                440 => "1/4 mile".into(),
-                880 => "1/2 mile".into(),
-                1760 => "1 mile".into(),
-                y if y > 1760 => format!("{} miles", y / 1760),
-                y => format!("{y} yards"),
+            (&[50, 100, 200, 500, 1320, 2640, 5280, 10_560, 26_400, 52_800, 105_600, 264_000, 528_000], |f| match f {
+                1320 => "1/4 mile".into(),
+                2640 => "1/2 mile".into(),
+                5280 => "1 mile".into(),
+                f if f > 5280 => format!("{} miles", f / 5280),
+                f => format!("{f} feet"),
             })
         } else {
             (&[20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000], |m| if m < 1000 { format!("{m} m") } else { format!("{} km", m / 1000) })
         };
-        let one = if self.miles { 914 } else { 1000 };
+        let one = if self.miles { 305 } else { 1000 };
         let dots = |n: u64| (n * one * 1024 / mm.max(1)) as i32;
         let n = steps.iter().copied().take_while(|&n| dots(n) <= 96).last().unwrap_or(steps[0]);
         let (long, text) = (dots(n), text(n));
@@ -449,6 +490,7 @@ impl Atlas {
                     let (text, key) = match item {
                         Item::Find => ("Find a name", "F2"),
                         Item::Near => ("What's near, and open", ""),
+                        Item::Buses => ("Buses and trains", ""),
                         Item::Way if trip => ("The way you have", "F3"),
                         Item::Way => ("Find a way", "F3"),
                         Item::Where => ("Say where I am", ""),
@@ -456,22 +498,22 @@ impl Atlas {
                         Item::Measure => ("Measure", ""),
                         Item::Whole => ("See the whole map", ""),
                         Item::Maps => ("Maps: open another, or get one", ""),
-                        Item::Trips => ("Trips: stops, round walks", ""),
+                        Item::Trips => ("Trips: stops, loop walks", ""),
                         Item::Looks => ("How the map looks", self.look.name()),
-                        Item::Units if miles => ("Distances in kilometres", ""),
-                        Item::Units => ("Distances in miles", ""),
+                        Item::Settings => ("Settings", if miles { "Miles" } else { "Kilometers" }),
                         Item::Help => ("Keys", ""),
                         Item::About => ("About this map", ""),
                         Item::Leave => ("Leave", "F4"),
                     };
                     let c = &mut self.page;
-                    let y = 34 + i as i32 * 32;
-                    chosen(c, Rect::new(4, y, c.w - 5, y + 28), i == *sel);
+                    let y = 32 + i as i32 * 30;
+                    chosen(c, Rect::new(4, y, c.w - 5, y + 27), i == *sel);
                     TITLE.text(c, EDGE + 14, y + 7, text);
                     PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 10, key);
                 }
                 foot(&mut self.page, &["Enter open", "Backspace the map"]);
             }
+            Page::Buses(b) => self.paint_buses(b),
             Page::Ask { sel } => {
                 head(&mut self.page, "Where are you?");
                 let c = &mut self.page;
@@ -496,6 +538,7 @@ impl Atlas {
                 more(c, from, rows, list.len(), 36, 36 + rows as i32 * ROW);
                 foot(c, &["Enter this one", "a letter jumps", "Backspace other street"]);
             }
+            Page::Settings { sel } => self.paint_settings(*sel),
             Page::Trips { sel } => self.paint_trips(*sel),
             Page::Plan { sel } => self.paint_plan(*sel),
             Page::Round => self.paint_round(),
@@ -555,7 +598,7 @@ impl Atlas {
         field(c, 36, &self.typed);
         let mut y = 86;
         if self.typed.trim().is_empty() {
-            let tips: &[&str] = if streets { &["Read the name off a sign and type its first letters. Next comes the street that crosses it."] } else { &["The first letters are enough, and what is nearest to where you are looking comes first.", "Try a street, a town, library, pub, station, or a house like 14 mill lane."] };
+            let tips: &[&str] = if streets { &["Read the name off a sign and type its first letters. Next comes the street that crosses it."] } else { &["The first letters are enough, and what is nearest to where you are looking comes first.", "Try a street, a town, library, cafe, station, or a house like 14 mill lane."] };
             for t in tips {
                 y = PLAIN_TEXT.wrap(c, EDGE, y, w - 2 * EDGE, 4, t) + 10;
             }

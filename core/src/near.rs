@@ -23,12 +23,12 @@ pub const BOX: usize = 16;
 pub const GROUPS: [(&str, Kind); 9] = [
     ("Something to eat", Kind::Restaurant),
     ("Water to drink", Kind::Drinking),
-    ("Toilets", Kind::Toilets),
+    ("Restrooms", Kind::Toilets),
     ("Groceries", Kind::Grocer),
-    ("Chemists", Kind::Pharmacy),
+    ("Pharmacies", Kind::Pharmacy),
     ("Doctors and hospitals", Kind::Hospital),
     ("Stations and stops", Kind::Station),
-    ("Money", Kind::Cash),
+    ("ATMs and banks", Kind::Cash),
     ("Benches", Kind::Bench),
 ];
 /// Not to be looked for here, but they have opening hours.

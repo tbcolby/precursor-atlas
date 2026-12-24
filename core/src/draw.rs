@@ -21,8 +21,21 @@ pub struct Piece {
     pub road: Road,
     pub name: u16,
     pub tile: u16,
+    /// Which of the tile's roads it is.
+    number: u16,
     from: u32,
     n: u32,
+}
+
+/// What roads and houses were gathered for.
+#[derive(Clone, Copy, PartialEq)]
+struct Had {
+    corner: P,
+    shift: u8,
+    solid: bool,
+    id: u32,
+    w: i32,
+    h: i32,
 }
 
 /// What is needed for one picture. Kept between pictures, so that memory is
@@ -44,6 +57,10 @@ pub struct Artist {
     pub(crate) dots: Vec<(i16, i16)>,
     pub(crate) pieces: Vec<Piece>,
     pub(crate) tiles: Vec<(u8, i32, i32)>,
+    had: Option<Had>,
+    had_tiles: Vec<(u8, i32, i32)>,
+    /// The houses, on a picture of their own.
+    houses: Canvas,
     /// Where names and signs are already.
     pub(crate) taken: Canvas,
 }
@@ -70,6 +87,9 @@ impl Artist {
             dots: Vec::new(),
             pieces: Vec::new(),
             tiles: Vec::new(),
+            had: None,
+            had_tiles: Vec::new(),
+            houses: Canvas::new(1, 1),
             taken: Canvas::new(w, h),
         }
     }
@@ -214,6 +234,8 @@ impl Artist {
                 }
             }
         }
+        map.new_picture();
+        self.gather(map, view, q);
         let corner = view.corner();
         let look = self.look;
         if !look.solid() && self.cover(map, view, q, part::SAND) {
@@ -244,7 +266,9 @@ impl Artist {
         if look != Look::Hiking {
             self.hills(map, view, q, c);
         }
-        self.buildings(map, view, q, c);
+        if self.houses.w == c.w {
+            c.add(&self.houses);
+        }
         self.roads(map, view, c);
         self.neatline(map, view, c);
     }
@@ -422,70 +446,144 @@ impl Artist {
         }
     }
 
-    fn buildings(&mut self, map: &mut Map, view: &View, q: u8, c: &mut Canvas) {
-        // Where streets are solid, houses would drown them: only their outline, from close by.
+    /// Roads and houses from the tiles. What was in the last picture too is moved, not
+    /// read again: in a town they are most of a tile, and storage is slow.
+    fn gather(&mut self, map: &mut Map, view: &View, q: u8) {
         let look = self.look;
-        if view.shift > if look.solid() { 0 } else { 2 } {
-            return;
+        // Where streets are solid, houses would drown them: only their outline, from close by.
+        let houses = view.shift <= if look.solid() { 0 } else { 2 };
+        let now = Had { corner: view.corner(), shift: view.shift, solid: look.solid(), id: map.header.id, w: view.w, h: view.h };
+        let failed = map.reads.failed;
+        let seen = view.area().grow(16);
+        // How far everything moves, if enough of it stays.
+        let by = self.had.take().filter(|h| Had { corner: now.corner, ..*h } == now && !(houses && now.solid)).map(|h| (now.corner.0.saturating_sub(h.corner.0), now.corner.1.saturating_sub(h.corner.1)));
+        let by = by.filter(|b| b.0.unsigned_abs() < seen.x1 as u32 && b.1.unsigned_abs() < seen.y1 as u32);
+        match by {
+            Some(by) => self.shift_roads(by, &seen),
+            None => {
+                self.dots.clear();
+                self.pieces.clear();
+            }
         }
+        if !houses {
+            self.houses = Canvas::new(1, 1);
+        } else if by.is_none() || self.houses.w != view.w {
+            self.houses = Canvas::new(view.w, view.h);
+        } else if let Some(by) = by {
+            self.houses.scroll(by.0, by.1);
+        }
+        let old = by.map(|b| seen.shift(-b.0, -b.1));
         for i in 0..self.tiles.len() {
             let (l, col, r) = self.tiles[i];
-            let Some(tile) = map.tile(l, col, r) else { continue };
-            let shape = &mut self.shape;
-            shape.clear();
-            each_ring(tile_part(&tile.bytes, part::BUILDING), tile.origin, q, &mut self.points, |ring, last| {
-                let to = |p: P| {
-                    let d = view.dot(p);
-                    (d.0 << 4, d.1 << 4)
-                };
-                for i in 0..ring.len() {
-                    shape.edge(to(ring[i]), to(ring[(i + 1) % ring.len()]));
-                }
-                if look.solid() {
-                    for i in 0..ring.len() {
-                        c.line(view.dot(ring[i]), view.dot(ring[(i + 1) % ring.len()]), true, None, 0);
-                    }
-                    shape.clear();
-                } else if last {
-                    shape.fill(c, true);
-                    shape.clear();
-                }
-            });
+            let size = map.header.levels[l as usize].tile;
+            let origin = (((map.header.min.0 >> size) + col) << size, ((map.header.min.1 >> size) + r) << size);
+            let (a, b) = (view.dot(origin), view.dot((origin.0 + (1 << size), origin.1 + (1 << size))));
+            // A dot more, for things are rounded to the tile's grid.
+            let there = Rect::new(a.0 - 2, a.1 - 2, b.0 + 2, b.1 + 2);
+            let new = |now: &Rect, old: Option<Rect>| old.is_none_or(|o| !there.cut(now).is_empty() && !there.cut(now).within(&o));
+            let new_houses = houses && new(&view.area(), by.map(|b| view.area().shift(-b.0, -b.1)));
+            if !new_houses && !new(&seen, old) {
+                continue;
+            }
+            let Some(tile) = map.bulk(l, col, r) else { continue };
+            self.tile_roads(&tile, view, q, i as u16, &seen, old.as_ref());
+            if new_houses {
+                self.tile_houses(&tile, view, q);
+            }
         }
+        // As if all had been read just now, so that a picture never depends on the last one.
+        self.pieces.sort_unstable_by_key(|p| (p.tile, p.number));
+        if map.reads.failed == failed {
+            self.had = Some(now);
+        }
+        self.had_tiles.clone_from(&self.tiles);
+    }
+
+    /// Move the roads of the last picture, and let go of what left it.
+    fn shift_roads(&mut self, by: P, seen: &Rect) {
+        let same: Vec<Option<u16>> = self.had_tiles.iter().map(|t| self.tiles.iter().position(|n| n == t).map(|i| i as u16)).collect();
+        // The dots stand in any order; packed in the order they stand in, none is lost.
+        self.pieces.sort_unstable_by_key(|p| p.from);
+        let mut to = 0;
+        let dots = &mut self.dots;
+        self.pieces.retain_mut(|p| {
+            let (from, n) = (p.from as usize, p.n as usize);
+            let mut r = Rect::new(i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            for i in 0..n {
+                let d = dots[from + i];
+                let d = short((d.0 as i32 - by.0, d.1 as i32 - by.1));
+                dots[to + i] = d;
+                r = Rect::new(r.x0.min(d.0 as i32), r.y0.min(d.1 as i32), r.x1.max(d.0 as i32), r.y1.max(d.1 as i32));
+            }
+            let Some(tile) = same.get(p.tile as usize).copied().flatten().filter(|_| r.meets(seen)) else { return false };
+            (p.tile, p.from) = (tile, to as u32);
+            to += n;
+            true
+        });
+        dots.truncate(to);
+    }
+
+    /// The roads of a tile that can be seen, but for those that were seen before.
+    fn tile_roads(&mut self, tile: &Tile, view: &View, q: u8, i: u16, seen: &Rect, old: Option<&Rect>) {
+        let (dots, pieces) = (&mut self.dots, &mut self.pieces);
+        let mut number = 0;
+        each_line(tile_part(&tile.bytes, part::ROAD), tile.origin, q, &mut self.points, |class, name, p| {
+            number += 1;
+            // Pavements and drives only from close by.
+            if class & 64 != 0 && view.shift > 1 {
+                return;
+            }
+            let from = dots.len();
+            let (mut lo, mut hi) = ((i16::MAX, i16::MAX), (i16::MIN, i16::MIN));
+            for &p in p {
+                let d = short(view.dot(p));
+                if dots.len() == from || dots[dots.len() - 1] != d {
+                    dots.push(d);
+                }
+                lo = (lo.0.min(d.0), lo.1.min(d.1));
+                hi = (hi.0.max(d.0), hi.1.max(d.1));
+            }
+            let there = Rect::new(lo.0 as i32, lo.1 as i32, hi.0 as i32, hi.1 as i32);
+            if !there.meets(seen) || old.is_some_and(|o| there.meets(o)) || dots.len() < from + 2 {
+                dots.truncate(from);
+            } else {
+                pieces.push(Piece { road: Road::from(class & 15), name: name as u16, tile: i, number, from: from as u32, n: (dots.len() - from) as u32 });
+            }
+        });
+    }
+
+    fn tile_houses(&mut self, tile: &Tile, view: &View, q: u8) {
+        let (look, shape, houses) = (self.look, &mut self.shape, &mut self.houses);
+        shape.clear();
+        each_ring(tile_part(&tile.bytes, part::BUILDING), tile.origin, q, &mut self.points, |ring, last| {
+            let to = |p: P| {
+                let d = view.dot(p);
+                (d.0 << 4, d.1 << 4)
+            };
+            for i in 0..ring.len() {
+                shape.edge(to(ring[i]), to(ring[(i + 1) % ring.len()]));
+            }
+            if look.solid() {
+                for i in 0..ring.len() {
+                    houses.line(view.dot(ring[i]), view.dot(ring[(i + 1) % ring.len()]), true, None, 0);
+                }
+                shape.clear();
+            } else if last {
+                shape.fill(houses, true);
+                shape.clear();
+            }
+        });
+    }
+
+    /// Before memory is needed for something else.
+    pub fn forget(&mut self) {
+        self.had = None;
+        self.houses = Canvas::new(1, 1);
+        (self.dots, self.pieces) = (Vec::new(), Vec::new());
     }
 
     fn roads(&mut self, map: &mut Map, view: &View, c: &mut Canvas) {
-        self.dots.clear();
-        self.pieces.clear();
         let q = map.level_for(view.shift).1.q;
-        let seen = view.area().grow(16);
-        for i in 0..self.tiles.len() {
-            let (l, col, r) = self.tiles[i];
-            let Some(tile) = map.tile(l, col, r) else { continue };
-            let (dots, pieces) = (&mut self.dots, &mut self.pieces);
-            each_line(tile_part(&tile.bytes, part::ROAD), tile.origin, q, &mut self.points, |class, name, p| {
-                // Pavements and drives only from close by.
-                if class & 64 != 0 && view.shift > 1 {
-                    return;
-                }
-                let from = dots.len();
-                let (mut lo, mut hi) = ((i16::MAX, i16::MAX), (i16::MIN, i16::MIN));
-                for &p in p {
-                    let d = short(view.dot(p));
-                    if dots.len() == from || dots[dots.len() - 1] != d {
-                        dots.push(d);
-                    }
-                    lo = (lo.0.min(d.0), lo.1.min(d.1));
-                    hi = (hi.0.max(d.0), hi.1.max(d.1));
-                }
-                let there = Rect::new(lo.0 as i32, lo.1 as i32, hi.0 as i32, hi.1 as i32).meets(&seen);
-                if !there || dots.len() < from + 2 {
-                    dots.truncate(from);
-                } else {
-                    pieces.push(Piece { road: Road::from(class & 15), name: name as u16, tile: i as u16, from: from as u32, n: (dots.len() - from) as u32 });
-                }
-            });
-        }
         let each = |a: &Self, p: &Piece, f: &mut dyn FnMut(P, P)| {
             for w in a.piece(p).windows(2) {
                 f((w[0].0 as i32, w[0].1 as i32), (w[1].0 as i32, w[1].1 as i32));

@@ -11,6 +11,7 @@ use crate::atlas::{Atlas, Page, ORLOCK};
 use crate::canvas::{Canvas, Rect};
 use crate::font::{BOLD, HUGE, PLAIN_TEXT, TITLE};
 use crate::format::Header;
+use crate::pace;
 use crate::pages::{chosen, field, first, foot, head, more, EDGE, TALL};
 use crate::say;
 use crate::shelf::Kept;
@@ -58,8 +59,10 @@ pub enum Line {
     Calling,
     /// The computer is making the map, and what it is at.
     Working(String),
-    Getting { done: u32, of: u32 },
-    Checking { done: u32, of: u32 },
+    /// Bytes, and the seconds that are left if they can be told.
+    Getting { done: u32, of: u32, left: Option<u32> },
+    /// All of this map is here and can be used. It is read once more, to be sure of it.
+    Checking { id: String, done: u32, of: u32, left: Option<u32> },
     /// It is on the shelf: its id and name.
     Done(String, String),
     /// The GPX file that was asked for.
@@ -100,7 +103,7 @@ pub(crate) fn island() -> Header { Header::read(ORLOCK).expect("the map in the a
 
 /// The island as it was in 0.1 to 0.4. Its streets haven't moved since, so what was
 /// kept of it belongs to the one there is now.
-pub(crate) const OLD_ISLANDS: [&str; 2] = ["f09f5d54", "ee9c9230"];
+pub(crate) const OLD_ISLANDS: [&str; 3] = ["f09f5d54", "ee9c9230", "ff8bc597"];
 
 pub(crate) fn island_id() -> String { format!("{:08x}", island().id) }
 
@@ -122,7 +125,34 @@ impl Atlas {
         if self.far == line {
             return false;
         }
-        self.far = line;
+        let before = core::mem::replace(&mut self.far, line);
+        // The map that is being looked at while it is checked.
+        if let Line::Checking { id, .. } = before {
+            let open = self.unchecked && self.map_id() == id;
+            if matches!(&self.far, Line::Done(now, _) if *now == id) {
+                self.maps.iter_mut().filter(|k| k.card.id == id).for_each(|k| k.whole = true);
+            }
+            let same = matches!(&self.far, Line::Checking { id: now, .. } if *now == id);
+            if open && matches!(&self.far, Line::Done(now, _) if *now == id) {
+                self.unchecked = false;
+                self.word = "This map is checked, and all of it is right".into();
+                self.far = Line::Idle;
+                return true;
+            }
+            // Stopped by hand: it stays as it is, and is checked when it is opened next.
+            if open && !same && self.far != Line::Idle {
+                let why = if let Line::Failed(why) = &self.far { format!(" {why}") } else { String::new() };
+                let page = matches!(self.open, Page::Getting);
+                let last = self.last.clone();
+                self.leave_map(&id);
+                self.last = last;
+                if !page {
+                    self.open = Page::Map;
+                    self.word = format!("The map didn't pass the check, so it was closed.{why}");
+                }
+                return true;
+            }
+        }
         // A walk goes on the map at once, if nobody has gone elsewhere.
         if let (Line::Walk(text), Page::Getting) = (&self.far, &self.open) {
             let text = text.clone();
@@ -180,7 +210,7 @@ impl Atlas {
                 return self.open_form();
             }
             Key::Enter => {
-                if self.maps[sel - 1].whole {
+                if self.maps[sel - 1].usable() {
                     let id = self.maps[sel - 1].card.id.clone();
                     return self.choose_map(Some(id));
                 }
@@ -322,6 +352,12 @@ impl Atlas {
                     self.open = Page::Form { at: last };
                 }
             }
+            // No need to wait for that.
+            (Key::Enter, Line::Checking { id, .. }) => {
+                let id = id.clone();
+                self.open = Page::Map;
+                self.choose_map(Some(id));
+            }
             // Again, just as before.
             (Key::Enter, Line::Failed(_) | Line::Idle) => self.on_form(Key::Enter, last),
             _ => {}
@@ -349,6 +385,8 @@ impl Atlas {
                 let k = &self.maps[i - 1];
                 let line = if k.whole {
                     [say::size(k.card.size), say::date(k.card.made)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+                } else if k.usable() {
+                    "All here, but not checked yet".into()
                 } else if k.card.size > 0 {
                     format!("Not all here: {} of {} parts", k.have, k.card.pieces())
                 } else {
@@ -450,17 +488,21 @@ impl Atlas {
                 let y = TITLE.wrap(c, EDGE, 60, room, 2, "Your computer is making the map");
                 PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 4, what);
             }
-            Line::Getting { done, of } => {
+            Line::Getting { done, of, left } => {
                 let y = TITLE.wrap(c, EDGE, 60, room, 2, "The map is coming over");
                 bar(c, y + 10, *done, *of);
                 PLAIN_TEXT.text(c, EDGE, y + 38, &format!("{} of {}", say::size(*done), say::size(*of)));
+                BOLD.text(c, EDGE, y + 54, &pace::words(*left));
                 // Read in the source of the PDDB, and seen: it asks every seven megabytes or so.
-                let y = BOLD.wrap(c, EDGE, y + 76, room, 4, "If your Precursor asks about free space, name every secret basis you have. One you leave out can be overwritten.");
-                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 3, "That is the storage speaking, not Atlas. A large map may make it ask.");
+                let y = BOLD.wrap(c, EDGE, y + 86, room, 4, "If your Precursor asks about free space, name every secret basis you have. One you leave out can be overwritten.");
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 4, "That is the storage speaking, not Atlas. A large map may make it ask. If the battery gives out, the parts that came are kept.");
             }
-            Line::Checking { done, of } => {
-                let y = TITLE.wrap(c, EDGE, 60, room, 2, "Checking that all of it is right");
-                bar(c, y + 10, *done, *of);
+            Line::Checking { done, of, left, .. } => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 2, "It is all here. You can use it now.");
+                PLAIN_TEXT.text(c, EDGE, y + 10, "Atlas reads it once more, to be sure of every byte.");
+                bar(c, y + 30, *done, *of);
+                BOLD.text(c, EDGE, y + 58, &pace::words(*left));
+                PLAIN_TEXT.wrap(c, EDGE, y + 82, room, 4, "This goes on while you look at the map. Until it is done, a street could be missing or wrong. If a part is damaged, the map is closed and you are told.");
             }
             Line::Done(_, title) => {
                 let y = TITLE.wrap(c, EDGE, 60, room, 3, title);
@@ -479,6 +521,7 @@ impl Atlas {
         match far {
             Line::Walk(_) => foot(c, &["Enter put it on the map"]),
             Line::Given(_) => foot(c, &["Enter done"]),
+            Line::Checking { .. } => foot(c, &["Enter open it", "Backspace stop checking"]),
             Line::Done(..) => foot(c, &["Enter open it", "Backspace all maps"]),
             Line::Failed(_) | Line::Idle => foot(c, &["Enter try again", "Backspace change something"]),
             _ => foot(c, &["Backspace stop"]),

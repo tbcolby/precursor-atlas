@@ -139,8 +139,21 @@ pub fn zlib(from: &[u8], size: usize) -> Result<Vec<u8>, &'static str> {
     if head[0] & 15 != 8 || head[1] & 32 != 0 || (head[0] as u32 * 256 + head[1] as u32) % 31 != 0 {
         return Err(ODD);
     }
+    let (out, mut b) = unpack(rest, size)?;
+    b.take(b.n % 8);
+    let sum = (0..4).fold(0, |s, _| s << 8 | b.take(8));
+    if out.len() != size || b.over() || sum != adler(&out) {
+        return Err(ODD);
+    }
+    Ok(out)
+}
+
+/// The same as it is in zip files: nothing before it, and no checksum after it.
+pub fn raw(from: &[u8], size: usize) -> Result<Vec<u8>, &'static str> { unpack(from, size).map(|u| u.0).and_then(|o| if o.len() == size { Ok(o) } else { Err(ODD) }) }
+
+fn unpack(rest: &[u8], size: usize) -> Result<(Vec<u8>, Bits<'_>), &'static str> {
     // No packing makes things more than 1032 times smaller.
-    if size / 1032 > from.len() {
+    if size / 1032 > rest.len() {
         return Err(ODD);
     }
     let mut b = Bits { from: rest, at: 0, held: 0, n: 0 };
@@ -206,12 +219,7 @@ pub fn zlib(from: &[u8], size: usize) -> Result<Vec<u8>, &'static str> {
             break;
         }
     }
-    b.take(b.n % 8);
-    let sum = (0..4).fold(0, |s, _| s << 8 | b.take(8));
-    if out.len() != size || b.over() || sum != adler(&out) {
-        return Err(ODD);
-    }
-    Ok(out)
+    Ok((out, b))
 }
 
 fn shapes(b: &mut Bits, signs: &Code, backs: &Code, out: &mut Vec<u8>, size: usize) -> Result<(), &'static str> {

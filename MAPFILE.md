@@ -24,6 +24,7 @@ Positions are two `i32`. On the invented islands a unit is half a metre. On a ma
 | 7-9 | Networks | On foot, by bike, by car |
 | 10 | Places | What people look for, a second time, by what it is good for. Empty in maps from before 0.5 |
 | 11 | Hours | When a place is open |
+| 12 | Times | Buses and trains, if they were added. Not in the table with the others: its place stands after the corner in the header, where Atlas before 0.8 doesn't look, so older apps open such a map and only lack the buses |
 
 A **tile** is a list of parts: names, water, wood, park, sand, town, building, road, stream, rail, point, pier, height. Each is a kind byte, a length and data; points are steps from the one before, rounded to what can be seen at that level. Areas are cut at the edge of the tile. Unknown parts are passed over, so new ones can be added. Height came with 0.7: place and metres above the sea for each top among the points that has one, at the very same place as its point. Since then paths of more than 200 m are also in the level for zoom 5 and 6, which only the look for hiking draws.
 
@@ -32,6 +33,10 @@ A **tile** is a list of parts: names, water, wood, park, sand, town, building, r
 **Places.** The number of groups in 4 bytes, then where each begins and how many things it has. A group is a table of boxes, one for each 64 neighbours, then the things, 16 bytes each: place, name's record plus one, kind, hours plus one in 3 bytes. To find the nearest, the boxes are gone through from near to far until none can hold anything nearer. The last group is of things that are only there for their hours.
 
 **Hours.** A byte of bits (1: public holidays are different, 2: only text follows), then spans of the week in minutes since Monday: how many, and for each its beginning and length. `bake/src/hours.rs` works them out of what OpenStreetMap says. What it doesn't understand to the last word is kept as text, and the app shows the text instead of claiming to know.
+
+**Times** (`core/src/times.rs`, `bake/src/times.rs`). A head, then: for each day, a bit for each service that runs on it (or seven rows, if every week is the same); stops, 26 bytes each, with the street they are on; lines; patterns; which patterns stop where; the minutes on foot to stops close by, by real streets; texts. A pattern is all trips of a line with the same stops, none of which overtakes another. In it, trips that take equally long everywhere share their minutes, so a trip is 4 bytes: when it starts, and its service. A question reads whole patterns, 1 to 60 KB, one at a time.
+
+A ride is looked for in rounds: where can one be with one bus, with two, with three. Only the time of arrival is kept for each stop and round, 2 bytes, for there is little memory, and the buses that led to the best one are found again from the end. 800 stops take 13 KB of memory that way.
 
 **The networks** are contraction hierarchies: crossings are put in order of importance, and shortcuts over the unimportant ones are stored with the crossing they skip. A search climbs from both ends and never needs to go down. Nodes are written the most important first, and arcs only ever point back in the file, so that a damaged file can't lead a search in a circle. Costs are tenths of a second. A forbidden turn is a second node for the same crossing, for those who come by that street, without the arcs they may not take.
 
@@ -52,9 +57,9 @@ A **tile** is a list of parts: names, water, wood, park, sand, town, building, r
 |---|---|
 | `<id>.part` | The card of a map that isn't complete. Written first, taken away last. |
 | `<id>.000`, `<id>.001` and so on | The file in pieces of 1 MB. The last is shorter. |
-| `<id>` | The card once every piece has been checked. Only a map with this key is offered. |
+| `<id>` | The card once every piece has been checked. |
 
-A card is JSON: id, title, size, the day it was made, and the SHA-256 of each piece. A copy that breaks off goes on with the first piece that isn't there. At the end every piece is read back from storage and checked before `<id>` is written. Deleting goes the other way round, so half a map never looks like a whole one.
+A card is JSON: id, title, size, the day it was made, and the SHA-256 of each piece. A copy that breaks off goes on with the first piece that isn't there. At the end every piece is read back from storage and checked before `<id>` is written. A map whose pieces are all there can be opened before that: Atlas checks it in the background, says so, and closes it if a piece is wrong. Nothing read from a map is trusted anyway, so a wrong byte can show a wrong street but not stop the app. If the battery gives out during the check, the map opens again and is checked anew, without the computer. Deleting goes the other way round, so half a map never looks like a whole one.
 
 All keys of a map go into one basis: the one opened last, when the copy begins. A map in the main basis can be read by anyone who has the device unlocked, and which places you carry a map of says something about you. So open a secret basis first if that matters. When it is locked, the app shows the island and says that the map isn't here. Unlock it, and the map is back.
 

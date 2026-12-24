@@ -150,6 +150,37 @@ fn the_precursor_asks_and_gets() {
     assert_eq!(call(connect(&p.1).unwrap(), &Code::new([3; 15]), [1; 32]).err(), Some(LinkError::Code));
 }
 
+/// Buses go onto the map on its way, and a timetable of another town stops nobody.
+#[test]
+fn with_buses_and_without() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("feed");
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    put("routes.txt", "route_id,route_short_name,route_type\nr,7,3\n");
+    put("trips.txt", "route_id,service_id,trip_id,trip_headsign\nr,all,t,The green\n");
+    put("stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt,09:00:00,09:00:00,a,1\nt,09:06:00,09:06:00,b,2\n");
+    put("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nall,1,1,1,1,1,1,1,20261223,20270120\n");
+    let curl = fake("buses", (ZIP, 200), (FENNEL, 200), 0);
+    for (stops, lines) in [("a,Mill,50.005,-29.996\nb,Green,50.005,-29.9905\n", 1), ("a,Mill,10.0,10.0\nb,Green,10.0,10.01\n", 0)] {
+        put("stops.txt", &format!("stop_id,stop_name,stop_lat,stop_lon\n{stops}"));
+        let p = start(&["--curl", curl.to_str().unwrap(), "--zip", "00000", "--miles", "1", "--times", dir.to_str().unwrap()]);
+        let mut talk = call(connect(&p.1).unwrap(), &p.2, [1; 32]).unwrap();
+        let mut answer = ask(&mut talk, &Ask::Look).unwrap();
+        for _ in 0..200 {
+            let (Answer::Working(_) | Answer::Nothing) = answer else { break };
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            answer = ask(&mut talk, &Ask::Look).unwrap();
+        }
+        let Answer::Ready(c) = answer else { panic!("{answer:?}") };
+        let mut shelf = Loose::default();
+        fetch(&mut talk, &c, &mut shelf, &mut |_| true).unwrap();
+        let m = Map::open(Box::new(Pieces::open(shelf, &c.id).unwrap())).unwrap();
+        assert_eq!((m.header.sections[atlas_core::format::TIMES].1 > 0) as i32, lines);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_atlas-send")).args(["--zip", "00000", "--times", "/no/such/feed"]).output().unwrap();
+    assert!(!out.status.success() && !out.stderr.is_empty());
+}
+
 #[test]
 fn a_file_is_offered_and_wrong_ones_are_not() {
     let map = concat!(env!("CARGO_MANIFEST_DIR"), "/../core/maps/orlock.map");

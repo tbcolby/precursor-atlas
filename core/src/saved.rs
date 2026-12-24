@@ -100,7 +100,12 @@ pub struct Saved {
     pub map: String,
     pub centre: Option<P>,
     pub shift: u8,
+    /// Until 0.7 the only choice. Now true if miles were chosen, whatever the place.
     pub miles: bool,
+    /// 0 as people do where the map is, 1 miles, 2 kilometers.
+    pub units: u8,
+    /// 0 as people do there, 1 to 12, 2 to 24.
+    pub clock: u8,
     /// How the map is drawn: 0 engraved, 1 bold, 2 night, 3 hiking.
     pub look: u8,
     /// 0 on foot, 1 by bike, 2 by car.

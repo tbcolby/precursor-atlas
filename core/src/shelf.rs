@@ -2,7 +2,7 @@
 //!
 //! `<id>.000`, `<id>.001` and so on are the pieces, 1 MB each. While a map is on its
 //! way its card is `<id>.part`. Only when every piece has been checked is the card
-//! written as `<id>`, and only then is the map offered. Taking a map away goes the
+//! written as `<id>`. A map that is all there can be looked at before that. Taking a map away goes the
 //! other way round, so whenever the battery runs out there is either a whole map or
 //! one that says it isn't.
 
@@ -81,6 +81,11 @@ pub struct Kept {
     pub have: u32,
 }
 
+impl Kept {
+    /// Can it be opened? One that is all there can, even if nobody has checked it yet.
+    pub fn usable(&self) -> bool { self.whole || self.card.size > 0 && self.have == self.card.pieces() }
+}
+
 fn card(shelf: &mut dyn Shelf, name: &str) -> Option<Card> {
     let size = shelf.size(name).filter(|&n| n < 64 * 1024)?;
     let mut b = alloc::vec![0; size as usize];
@@ -102,24 +107,34 @@ pub fn list(shelf: &mut dyn Shelf) -> Option<Vec<Kept>> {
         if out.iter().any(|k| k.card.id == id) {
             continue;
         }
-        let whole = names.iter().any(|n| n == id);
-        let name = if whole { id.to_string() } else { format!("{id}{PART}") };
+        // A card that was being written when the battery ran out can't be read. The other
+        // one is still there then.
+        let done = card(shelf, id);
+        let whole = done.is_some();
         // Pieces with no card still take up room: show them, so that they can go.
         let lost = || Card { id: id.to_string(), title: "Remains of a map".to_string(), ..Default::default() };
-        let card = card(shelf, &name);
-        let known = card.is_some();
-        let card = card.unwrap_or_else(lost);
+        let card = done.or_else(|| card(shelf, &format!("{id}{PART}"))).unwrap_or_else(lost);
         let have = names.iter().filter(|n| n.strip_prefix(id).and_then(|n| n.strip_prefix('.')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))).count() as u32;
-        out.push(Kept { whole: whole && known && have == card.pieces(), card, have });
+        out.push(Kept { whole: whole && have == card.pieces(), card, have });
     }
     out.sort_by(|a, b| (!a.whole, a.card.title.to_lowercase(), &a.card.id).cmp(&(!b.whole, b.card.title.to_lowercase(), &b.card.id)));
     Some(out)
 }
 
-/// The card of a map that is all there.
-pub fn whole(shelf: &mut dyn Shelf, id: &str) -> Option<Card> {
-    let c = card(shelf, id).filter(|_| is_id(id))?;
-    (0..c.pieces()).all(|n| shelf.size(&piece(id, n)) == Some(c.length(n))).then_some(c)
+/// The card of a map that is all there and was checked.
+pub fn whole(shelf: &mut dyn Shelf, id: &str) -> Option<Card> { here(shelf, id).filter(|h| h.1).map(|h| h.0) }
+
+/// The card of a map that is all there, and whether it was checked. One that wasn't may
+/// have wrong bytes in it. Every read is made to bear that, so it can be looked at.
+pub fn here(shelf: &mut dyn Shelf, id: &str) -> Option<(Card, bool)> {
+    if !is_id(id) {
+        return None;
+    }
+    let (c, checked) = match card(shelf, id) {
+        Some(c) => (c, true),
+        None => (card(shelf, &format!("{id}{PART}"))?, false),
+    };
+    (0..c.pieces()).all(|n| shelf.size(&piece(id, n)) == Some(c.length(n))).then_some((c, checked))
 }
 
 /// The same map as was begun: go on with it. Another: begin again.
@@ -133,6 +148,15 @@ pub fn start(shelf: &mut dyn Shelf, new: &Card) -> bool {
 
 /// Every piece has been checked: from now on it is a map.
 pub fn finish(shelf: &mut dyn Shelf, card: &Card) -> bool { put_card(shelf, &card.id, card) && shelf.remove(&format!("{}{PART}", card.id)) && shelf.settle() }
+
+/// The battery may have run out between the two steps of `finish`.
+pub fn tidy(shelf: &mut dyn Shelf, id: &str) {
+    let part = format!("{id}{PART}");
+    if shelf.size(&part).is_some() {
+        shelf.remove(&part);
+        shelf.settle();
+    }
+}
 
 /// Take a map away, whole or not.
 pub fn remove(shelf: &mut dyn Shelf, id: &str) -> bool {
@@ -157,12 +181,14 @@ pub struct Pieces<S> {
     shelf: S,
     id: String,
     size: u32,
+    /// Every byte is known to be as it was sent.
+    pub checked: bool,
 }
 
 impl<S: Shelf> Pieces<S> {
     pub fn open(mut shelf: S, id: &str) -> Option<Self> {
-        let card = whole(&mut shelf, id)?;
-        Some(Self { shelf, id: card.id, size: card.size })
+        let (card, checked) = here(&mut shelf, id)?;
+        Some(Self { shelf, id: card.id, size: card.size, checked })
     }
 }
 

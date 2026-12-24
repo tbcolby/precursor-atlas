@@ -219,6 +219,12 @@ fn around(map: &mut Map, p: P, reach: i32, mut f: impl FnMut(&mut Map, u32) -> i
                 if x < 0 || y < 0 || x >= cols || y >= rows {
                     continue;
                 }
+                // How far off the square itself is: often further than what was found.
+                let off = |v: i32, lo: i32| (lo - v).max(v - lo - (1 << SQUARE)).max(0) as i64;
+                let (dx, dy) = (off(p.0.wrapping_sub(map.header.min.0), x << SQUARE), off(p.1.wrapping_sub(map.header.min.1), y << SQUARE));
+                if dx * dx + dy * dy > (enough as i64 + 2) * (enough as i64 + 2) {
+                    continue;
+                }
                 let i = (y * cols + x) as u32;
                 let Some(b) = map.get::<8>(GRID, 4 + 4 * i) else { continue };
                 let (from, to) = (u32::from_le_bytes([b[0], b[1], b[2], b[3]]), u32::from_le_bytes([b[4], b[5], b[6], b[7]]));
@@ -424,6 +430,26 @@ pub fn costs(map: &mut Map, spots: &[Spot], mode: Mode) -> Option<Vec<Vec<u32>>>
     Some((0..spots.len()).map(|i| (0..spots.len()).map(|k| if spots[i] == spots[k] { 0 } else { one(i, k) }).collect()).collect())
 }
 
+/// What the best way from one place to each of these costs, `u32::MAX` if there is none.
+pub fn costs_from(map: &mut Map, from: &Spot, to: &[Spot], mode: Mode) -> Vec<u32> {
+    let mut out = alloc::vec![u32::MAX; to.len()];
+    let Some(a) = edge(map, from.edge) else { return out };
+    let Some(up) = setting_out(map, from, mode, &a).and_then(|s| to_the_top(map, s, mode, true)) else { return out };
+    for (s, out) in to.iter().zip(&mut out) {
+        if s.edge == from.edge && a.open_to(mode, s.along < from.along) {
+            *out = a.part(mode, from.along.abs_diff(s.along));
+        }
+        let Some(e) = edge(map, s.edge) else { continue };
+        let Some(down) = coming_in(map, s, mode, &e).and_then(|b| to_the_top(map, b, mode, false)) else { continue };
+        for (at, cost) in down {
+            if let Ok(i) = up.binary_search_by_key(&at, |u| u.0) {
+                *out = (*out).min(up[i].1.saturating_add(cost));
+            }
+        }
+    }
+    out
+}
+
 /// All that lies above a place, with what it costs to get there or from there, by number.
 fn to_the_top(map: &mut Map, mut side: Side, mode: Mode, forward: bool) -> Option<Vec<(u32, u32)>> {
     let wide = wide(map);
@@ -627,7 +653,7 @@ pub fn wind(d: P) -> u8 {
     })
 }
 
-pub const WINDS: [&str; 8] = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+pub const WINDS: [&str; 8] = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 
 fn describe(map: &mut Map, mode: Mode, cost: u32, looked: u32, legs: Vec<Leg>) -> Option<Route> {
     let mut r = Route { mode, cost, length: 0, line: Vec::new(), steps: Vec::new(), edges: legs.iter().map(|l| l.edge).collect(), looked };

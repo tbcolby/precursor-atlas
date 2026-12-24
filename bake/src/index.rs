@@ -40,7 +40,7 @@ pub fn build(world: &World) -> Index {
     let mut enter = |record: u32, kind: Kind, at: P, name: &str| {
         let mut all = words(name);
         if kind != Kind::Street && !kind.is_settled() {
-            all.extend(words(kind.name()));
+            all.extend(words(kind.word()));
         }
         all.sort();
         all.dedup();

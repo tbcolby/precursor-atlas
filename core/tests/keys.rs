@@ -50,7 +50,7 @@ fn key(d: &mut Dice) -> Key {
         15 => Key::Char('+'),
         16 => Key::Char('-'),
         17 => Key::Char(' '),
-        18 => Key::Char(['m', 'x', 't', 'c', 'n', 'o'][d.upto(6)]),
+        18 => Key::Char(['m', 'x', 't', 'c', 'n', 'o', 'b'][d.upto(7)]),
         19 => Key::Char(['é', '€', '😀', '_', '\'', '"', '9'][d.upto(7)]),
         _ => Key::Char((b'a' + d.upto(26) as u8) as char),
     }
@@ -72,6 +72,11 @@ fn any_keys_at_all() {
             press_all(&mut a, &[Key::Down; 8]);
             a.on_key(Key::Enter);
         }
+        if seed % 6 == 4 {
+            press_all(&mut a, &[Key::Backspace, Key::F(1)]);
+            press_all(&mut a, &[Key::Down; 11]);
+            press_all(&mut a, &[Key::Enter, Key::Enter]);
+        }
         if seed % 3 == 2 {
             let mut s = a.to_saved();
             (s.look, s.greeted) = (d.upto(5) as u8, true);
@@ -88,8 +93,8 @@ fn any_keys_at_all() {
                     5 => Line::Walk(["<gpx><trk>", GARDEN][d.upto(2)].into()),
                     6 => Line::Given("n".repeat(d.upto(200))),
                     0 => Line::Working("w".repeat(d.upto(300))),
-                    1 => Line::Getting { done, of },
-                    2 => Line::Checking { done: u32::MAX - done, of },
+                    1 => Line::Getting { done, of, left: (of > 3).then_some(of) },
+                    2 => Line::Checking { id: format!("{done:08x}"), done: u32::MAX - done, of, left: None },
                     3 => Line::Done("00000001".into(), "A long name of a map ".repeat(d.upto(9))),
                     _ => Line::Failed("Why not. ".repeat(d.upto(60))),
                 });
@@ -140,6 +145,73 @@ fn a_way_from_the_first_key_to_the_door() {
     assert!(far < 200.0, "{far} units from the door");
 }
 
+/// A Wednesday, twenty past two.
+const NOW: u64 = 1_797_984_000 + 14 * 3600 + 20 * 60;
+
+#[test]
+fn by_bus_with_a_change_and_back() {
+    let mut a = app();
+    a.clock(Some(NOW));
+    press(&mut a, "marrowick");
+    press_all(&mut a, &[Key::Enter, Key::Enter, Key::Down, Key::Enter]);
+    press(&mut a, "orlock");
+    a.on_key(Key::Enter);
+    let way = a.to_saved().journey.expect("a way");
+    let mut seen = Vec::new();
+    let mut look = |a: &mut Atlas| {
+        a.draw(|_, _| {});
+        seen.push(a.picture().clone());
+        seen.iter().position(|s| *s == seen[seen.len() - 1]).unwrap()
+    };
+    a.on_key(Key::Char('b'));
+    let first = look(&mut a);
+    // Later ones, and the same ones back.
+    a.on_key(Key::Right);
+    let second = look(&mut a);
+    a.on_key(Key::Right);
+    let third = look(&mut a);
+    assert!(first < second && second < third);
+    press_all(&mut a, &[Key::Left]);
+    assert_eq!(look(&mut a), second);
+    a.on_key(Key::Char('n'));
+    assert_eq!(look(&mut a), first);
+    // Where the bus goes, and back; then the walk to it, which is a way like any other.
+    a.on_key(Key::Down);
+    let on = look(&mut a);
+    a.on_key(Key::Enter);
+    assert!(look(&mut a) > on);
+    a.on_key(Key::Backspace);
+    assert_eq!(look(&mut a), on);
+    press_all(&mut a, &[Key::Up, Key::Enter]);
+    let walk = a.to_saved().journey.unwrap();
+    assert!(walk.from == way.from && walk.to != way.to);
+    // The ride is still there, first in the list.
+    press_all(&mut a, &[Key::F(1)]);
+    press_all(&mut a, &[Key::Down; 11]);
+    press_all(&mut a, &[Key::Enter, Key::Enter]);
+    assert_eq!(look(&mut a), first);
+}
+
+#[test]
+fn units_by_country_or_by_choice() {
+    let mut a = app();
+    a.on_key(Key::F(1));
+    press_all(&mut a, &[Key::Down; 10]);
+    a.on_key(Key::Enter);
+    let units = |a: &Atlas| (a.to_saved().units, a.to_saved().miles, a.to_saved().clock);
+    assert_eq!(units(&a), (0, false, 0));
+    a.on_key(Key::Right);
+    assert_eq!(units(&a), (1, true, 0));
+    press_all(&mut a, &[Key::Right, Key::Down, Key::Left]);
+    assert_eq!(units(&a), (2, false, 2));
+    // Miles from before there was a choice of three stay miles.
+    let mut old = a.to_saved();
+    (old.units, old.miles) = (0, true);
+    let mut b = app();
+    b.load(old).unwrap();
+    assert_eq!(units(&b), (1, true, 2));
+}
+
 #[test]
 fn a_pin_and_its_note_stay() {
     let mut a = app();
@@ -161,7 +233,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json"), include_str!("saves/0.7.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json"), include_str!("saves/0.7.json"), include_str!("saves/0.8.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -303,7 +375,7 @@ fn round_walks_from_the_keys() {
     let mut a = app();
     to_trips(&mut a);
     press_all(&mut a, &[Key::Down, Key::Enter, Key::Right, Key::Left, Key::Left, Key::Enter]);
-    let first = a.to_saved().journey.expect("a round walk");
+    let first = a.to_saved().journey.expect("a loop walk");
     assert!(first.from.at == first.to.at && first.round > 0 && !first.stops.is_empty());
     let long = a.route_length().unwrap();
     assert!(long.abs_diff(first.round) * 2 <= first.round, "{long} for {}", first.round);
@@ -549,7 +621,7 @@ fn choosing_getting_and_deleting_maps() {
     press(&mut a, "2.5");
     press_all(&mut a, &[Key::Enter]);
     assert_eq!(a.order(), Some(Order::Get(Wish { place: "12345".into(), quarter_miles: 10, ..plain })));
-    a.line_news(Line::Getting { done: 5, of: 10 });
+    a.line_news(Line::Getting { done: 5, of: 10, left: None });
     // Looking at the map in between doesn't stop it.
     press_all(&mut a, &[Key::F(1), Key::Backspace]);
     assert_eq!(a.order(), None);
@@ -557,7 +629,7 @@ fn choosing_getting_and_deleting_maps() {
     press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
     a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
     a.order();
-    a.line_news(Line::Getting { done: 6, of: 10 });
+    a.line_news(Line::Getting { done: 6, of: 10, left: None });
     press_all(&mut a, &[Key::Down, Key::Down, Key::Down, Key::Enter, Key::Backspace]);
     assert_eq!(a.order(), Some(Order::Stop));
     // The address is remembered, the code isn't.

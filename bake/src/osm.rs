@@ -457,7 +457,7 @@ impl Raw {
 const MOST_WAYS: usize = 600_000;
 /// Some 500 km each way, half a kilometre to a tile.
 const MOST_TILES: i64 = 1 << 20;
-const TOO_LARGE: &str = "this is too large for one map. Choose a place in it and how many kilometres to keep around it";
+const TOO_LARGE: &str = "this is too large for one map. Choose a place in it and how many kilometers to keep around it";
 
 const ALL: Want = Want { nodes: true, ways: false, relations: true };
 const WAYS: Want = Want { nodes: false, ways: true, relations: false };

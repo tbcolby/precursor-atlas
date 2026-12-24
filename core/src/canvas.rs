@@ -28,6 +28,9 @@ impl Rect {
 
     pub fn has(&self, p: P) -> bool { p.0 >= self.x0 && p.0 <= self.x1 && p.1 >= self.y0 && p.1 <= self.y1 }
 
+    /// What both have. May be empty.
+    pub fn cut(&self, o: &Rect) -> Self { Self::new(self.x0.max(o.x0), self.y0.max(o.y0), self.x1.min(o.x1), self.y1.min(o.y1)) }
+
     pub fn is_empty(&self) -> bool { self.x1 < self.x0 || self.y1 < self.y0 }
 }
 
@@ -197,6 +200,43 @@ impl Canvas {
     pub fn area(&self) -> Rect { Rect::new(0, 0, self.w - 1, self.h - 1) }
 
     pub fn clear(&mut self) { self.bits.fill(0); }
+
+    /// Move everything, so that what was at `(dx, dy)` comes to the corner. What comes in is light.
+    pub fn scroll(&mut self, dx: i32, dy: i32) {
+        let n = self.stride;
+        if dx.abs() >= self.w || dy.abs() >= self.h {
+            return self.clear();
+        }
+        if dy > 0 {
+            self.bits.copy_within(dy as usize * n.., 0);
+        } else if dy < 0 {
+            let keep = (self.h + dy) as usize * n;
+            self.bits.copy_within(..keep, (-dy) as usize * n);
+        }
+        let new = if dy > 0 { self.h - dy..self.h } else { 0..-dy };
+        new.for_each(|y| self.row_mut(y).fill(0));
+        let (words, bits) = (dx.unsigned_abs() as usize / 32, dx.unsigned_abs() % 32);
+        let last = if self.w % 32 == 0 { !0 } else { (1u32 << (self.w % 32)) - 1 };
+        for y in 0..if dx == 0 { 0 } else { self.h } {
+            let row = self.row_mut(y);
+            let take = |row: &[u32], i: Option<usize>| i.and_then(|i| row.get(i)).copied().unwrap_or(0);
+            if dx > 0 {
+                for i in 0..n {
+                    let (a, b) = (take(row, Some(i + words)), take(row, Some(i + words + 1)));
+                    row[i] = a >> bits | if bits > 0 { b << (32 - bits) } else { 0 };
+                }
+            } else {
+                for i in (0..n).rev() {
+                    let (a, b) = (take(row, i.checked_sub(words)), take(row, i.checked_sub(words + 1)));
+                    row[i] = a << bits | if bits > 0 { b >> (32 - bits) } else { 0 };
+                }
+                row[n - 1] &= last;
+            }
+        }
+    }
+
+    /// What is dark there gets dark here.
+    pub fn add(&mut self, other: &Self) { self.bits.iter_mut().zip(&other.bits).for_each(|(a, b)| *a |= b); }
 
     /// Dark for light and light for dark.
     pub fn flip(&mut self) {

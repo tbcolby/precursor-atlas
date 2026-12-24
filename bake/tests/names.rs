@@ -157,6 +157,38 @@ fn names_never_touch() {
     println!("{names} names in 1000 views, {most} at most in one");
 }
 
+/// However one came to a place, by small steps or large, there and back, the picture is
+/// the one that somebody sees who begins there.
+#[test]
+fn a_moved_picture_is_a_new_one() {
+    let big = common::big();
+    for mut map in [common::open(big.bytes), common::city()] {
+        let mut d = common::dice(12);
+        let (w, h) = (WIDE, 460);
+        let (mut artist, mut c) = (Artist::new(w, h), Canvas::new(w, h));
+        for round in 0..60 {
+            let near = if round % 2 == 0 { map.header.start } else { (map.header.min.0 + d.upto((map.header.max.0 - map.header.min.0) as usize) as i32, map.header.min.1 + d.upto((map.header.max.1 - map.header.min.1) as usize) as i32) };
+            let shift = (round % 7) as u8;
+            let mut view = View { centre: near, shift, w, h };
+            artist.look = Look::ALL[round / 7 % 4];
+            for step in 0..12 {
+                let far = [3, 64, 200, 400][d.upto(4)];
+                view.centre.0 += (d.upto(2 * far) as i32 - far as i32) << shift;
+                view.centre.1 += (d.upto(2 * far) as i32 - far as i32) << shift;
+                let mut placed = [Vec::new(), Vec::new()];
+                artist.land(&mut map, &view, &mut c);
+                artist.labels(&mut map, &view, &mut c, &[], Some(&mut placed[0]));
+                let (mut new, mut fresh) = (Artist::new(w, h), Canvas::new(w, h));
+                new.look = artist.look;
+                new.land(&mut map, &view, &mut fresh);
+                new.labels(&mut map, &view, &mut fresh, &[], Some(&mut placed[1]));
+                let other = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|p| c.get(p.0, p.1) != fresh.get(p.0, p.1)).count();
+                assert_eq!(other, 0, "{} round {round} step {step}, zoom {shift}, {:?}", map.header.title, artist.look);
+            }
+        }
+    }
+}
+
 /// Every top on the map for hiking says its own height, in metres or feet, and so does
 /// the line under the cross. On the other maps no height is written.
 #[test]
@@ -208,6 +240,7 @@ fn damage_is_survived() {
         }
         let Ok(mut map) = Map::open(Box::new(&*Box::leak(bytes.into_boxed_slice()))) else { continue };
         let at = |d: &mut atlas_bake::names::Dice, m: &Map| (m.header.min.0 + d.upto((m.header.max.0 - m.header.min.0) as usize) as i32, m.header.min.1 + d.upto((m.header.max.1 - m.header.min.1) as usize) as i32);
+        artist.forget();
         for shift in 0..10 {
             let view = View { centre: at(&mut d, &map), shift, w: WIDE, h: 480 };
             artist.look = Look::ALL[d.upto(4)];

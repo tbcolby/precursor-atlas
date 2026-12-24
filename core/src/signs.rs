@@ -106,7 +106,7 @@ pub fn for_kind(kind: Kind) -> &'static Sign {
 
 const fn tree(rows: [&str; 9]) -> Sign { sign(rows) }
 
-/// Round trees and firs, lit from the north-west. The second of each pair is the
+/// Round trees and firs, lit from the northwest. The second of each pair is the
 /// ground it covers, so that trees stand in front of each other.
 pub const TREES: [Sign; 3] = [
     tree(["..###....", ".#...#...", "#....##..", "#...###..", "#..####..", ".#####...", "..###....", "...#.....", ".#####..."]),

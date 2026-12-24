@@ -5,6 +5,7 @@ mod common;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+use atlas_core::format::Header;
 use atlas_core::atlas::Atlas;
 use precursor_appkit_core::keys::Key;
 
@@ -30,6 +31,49 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static A: Counting = Counting;
+
+/// A city's timetable: 1,200 stops and more than 100,000 times. One test, for memory is
+/// counted for all of the program.
+fn buses(limit: usize) {
+    let map = common::city_bytes();
+    let t = atlas_bake::gtfs::read(&mut common::feed::feed(&map, 5, 1200, 40), &atlas_core::format::Header::read(&map).unwrap()).unwrap();
+    let (map, added) = atlas_bake::times::add(map, &t).unwrap();
+    drop(t);
+    println!("{added:?}");
+    let map: &'static [u8] = Box::leak(map.into_boxed_slice());
+    let base = NOW.load(SeqCst);
+    let mut a = Atlas::new(WIDE, HIGH, Some(common::open(map)));
+    a.clock(Some(1_797_984_000 + 14 * 3600));
+    let go = |a: &mut Atlas, what: &str, keys: &[Key], most_read: u32| {
+        MOST.store(NOW.load(SeqCst), SeqCst);
+        let before = a.reads();
+        for k in keys {
+            a.on_key(*k);
+            a.draw(|_, _| {});
+        }
+        let (used, r) = (MOST.load(SeqCst) - base, a.reads());
+        let read = (r.bytes - before.bytes) / 1024;
+        println!("{what:28} {:4} KB at most, {read} KB read", used / 1024);
+        assert!(used < limit && read < most_read, "{what}: {used} bytes, {read} KB read");
+    };
+    go(&mut a, "a town with buses", &[Key::Enter], 200);
+    go(&mut a, "the stops", &[vec![Key::F(1)], vec![Key::Down; 11], vec![Key::Enter]].concat(), 200);
+    go(&mut a, "what leaves next", &[Key::Enter], 100);
+    go(&mut a, "an hour later", &[Key::Right], 100);
+    go(&mut a, "one of them", &[Key::Enter, Key::Backspace, Key::Backspace, Key::Backspace], 300);
+    // From one corner of the town to the other.
+    let mut s = a.to_saved();
+    let h = Header::read(map).unwrap();
+    let part = |n: i32| (h.min.0 + (h.max.0 - h.min.0) / 8 * n, h.min.1 + (h.max.1 - h.min.1) / 8 * n);
+    let place = |at, name: &str| atlas_core::saved::Place { at, name: name.into() };
+    s.journey = Some(atlas_core::saved::Journey { from: place(part(1), "here"), to: place(part(7), "there"), ..Default::default() });
+    a.load(s).unwrap();
+    go(&mut a, "the way on foot", &[Key::F(3)], 2000);
+    let foot = a.picture().clone();
+    go(&mut a, "by bus", &[Key::Char('b')], 2500);
+    assert!(*a.picture() != foot);
+    go(&mut a, "the one after", &[Key::Right], 2500);
+}
 
 #[test]
 fn under_300_kb() {
@@ -105,4 +149,6 @@ fn under_300_kb() {
     println!("the way was {} km as the crow flies; the most was {} KB, for {}", far / 2000, worst.0 / 1024, worst.1);
     assert!(far > 20_000, "not much of a way: {far}");
     assert!(worst.0 < 300 * 1024, "{} bytes for {}", worst.0, worst.1);
+    drop(a);
+    buses(300 * 1024);
 }

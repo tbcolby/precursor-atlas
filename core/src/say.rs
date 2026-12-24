@@ -9,10 +9,10 @@ use crate::route::{Turn, WINDS};
 /// A distance given in decimetres, as one would say it.
 pub fn distance(dm: u64, miles: bool) -> String {
     if miles {
-        // A mile is 16,093 decimetres, a yard 9.144.
-        let yards = dm * 1000 / 9144;
-        if yards < 400 {
-            return format!("{} yd", if yards < 100 { yards } else { (yards + 5) / 10 * 10 });
+        // A mile is 16,093 decimeters, a foot 3.048.
+        let feet = (dm * 1000 + 1524) / 3048;
+        if feet < 995 {
+            return format!("{} ft", if feet < 100 { feet } else { (feet + 5) / 10 * 10 });
         }
         let tenths = (dm * 10 + 8046) / 16_093;
         return if tenths < 100 { format!("{}.{} mi", tenths / 10, tenths % 10) } else { format!("{} mi", (tenths + 5) / 10) };
@@ -56,7 +56,7 @@ pub fn mode(m: Mode) -> &'static str {
 /// A road without a name.
 pub fn unnamed(road: Road) -> &'static str {
     match road {
-        Road::Motorway => "the motorway",
+        Road::Motorway => "the freeway",
         Road::Path => "the path",
         Road::Steps => "the steps",
         Road::Ferry => "the ferry",
@@ -75,23 +75,23 @@ fn nth(n: u8) -> String {
     }
 }
 
-/// What to do, and the road it leads to: "Turn left into", "Mill Road".
+/// What to do, and the road it leads to: "Turn left onto", "Mill Road".
 pub fn turn(t: Turn, road: Road, name: &str) -> (String, String) {
     let onto = if name.is_empty() { unnamed(road).to_string() } else { name.to_string() };
     if road == Road::Ferry && t != Turn::End {
         return ("Take the ferry".into(), if name.is_empty() { String::new() } else { onto });
     }
-    let word = if name.is_empty() { "onto" } else { "into" };
+    let word = "onto";
     let what = match t {
         Turn::Start(w) => format!("Go {} along", WINDS[w as usize & 7]),
-        Turn::Straight => if name.is_empty() { "Straight on along".into() } else { "Straight on into".into() },
+        Turn::Straight => if name.is_empty() { "Go straight along".into() } else { "Go straight onto".into() },
         Turn::SlightLeft => format!("Bear left {word}"),
         Turn::Left => format!("Turn left {word}"),
         Turn::SharpLeft => format!("Turn sharp left {word}"),
         Turn::SlightRight => format!("Bear right {word}"),
         Turn::Right => format!("Turn right {word}"),
         Turn::SharpRight => format!("Turn sharp right {word}"),
-        Turn::Back => "Turn round, along".into(),
+        Turn::Back => "Turn around, along".into(),
         Turn::Ring(n) => format!("Roundabout: {} exit {word}", nth(n)),
         Turn::Stop(_) => return ("A stop".into(), String::new()),
         Turn::End => return ("You are there".into(), String::new()),
@@ -120,7 +120,7 @@ pub fn date(seconds: u64) -> String {
     let left = day - (365 * year + year / 4 - year / 100);
     let month = (5 * left + 2) / 153;
     let (d, m) = (left - (153 * month + 2) / 5 + 1, (month + 2) % 12);
-    format!("{d} {} {}", MONTHS[m as usize], era * 400 + year + (m < 2) as u64)
+    format!("{} {d}, {}", MONTHS[m as usize], era * 400 + year + (m < 2) as u64)
 }
 
 #[cfg(test)]
@@ -132,7 +132,7 @@ mod tests {
         let km = |dm| distance(dm, false);
         assert_eq!([km(0), km(94), km(995), km(4_440), km(9_940), km(9_950), km(12_345), km(99_400), km(123_400)], ["0 m", "9 m", "100 m", "440 m", "990 m", "1.0 km", "1.2 km", "9.9 km", "12 km"]);
         let mi = |dm| distance(dm, true);
-        assert_eq!([mi(914), mi(3_000), mi(16_093), mi(160_930)], ["99 yd", "330 yd", "1.0 mi", "10 mi"]);
+        assert_eq!([mi(914), mi(3_000), mi(16_093), mi(160_930)], ["300 ft", "980 ft", "1.0 mi", "10 mi"]);
         assert_eq!([time(10), time(600 * 59), time(600 * 61)], ["1 min", "59 min", "1 h 01 min"]);
         assert_eq!([area(400, false), area(12_000, false), area(12_300_000, false), area(4_047, true)], ["400 square m", "1.2 hectares", "12.3 square km", "1.0 acres"]);
     }
@@ -140,13 +140,13 @@ mod tests {
     #[test]
     fn sizes_and_days() {
         assert_eq!([size(334_000), size(1), size(999_499), size(999_501), size(5_849_000), size(5_850_000)], ["334 KB", "1 KB", "1000 KB", "1.0 MB", "5.8 MB", "5.9 MB"]);
-        assert_eq!([date(1), date(951_782_400), date(951_868_800), date(1_798_022_400), date(1_798_761_599), date(1_798_761_600), date(4_107_542_400)], ["1 Jan 1970", "29 Feb 2000", "1 Mar 2000", "23 Dec 2026", "31 Dec 2026", "1 Jan 2027", "1 Mar 2100"]);
+        assert_eq!([date(1), date(951_782_400), date(951_868_800), date(1_798_022_400), date(1_798_761_599), date(1_798_761_600), date(4_107_542_400)], ["Jan 1, 1970", "Feb 29, 2000", "Mar 1, 2000", "Dec 23, 2026", "Dec 31, 2026", "Jan 1, 2027", "Mar 1, 2100"]);
         assert_eq!([date(0), date(u64::MAX)], ["", ""]);
     }
 
     #[test]
     fn turns_as_said() {
-        assert_eq!(turn(Turn::Left, Road::Street, "Mill Road"), ("Turn left into".into(), "Mill Road".into()));
+        assert_eq!(turn(Turn::Left, Road::Street, "Mill Road"), ("Turn left onto".into(), "Mill Road".into()));
         assert_eq!(turn(Turn::Ring(2), Road::Path, ""), ("Roundabout: second exit onto".into(), "the path".into()));
         assert_eq!(turn(Turn::Start(3), Road::Ferry, "").0, "Take the ferry");
     }

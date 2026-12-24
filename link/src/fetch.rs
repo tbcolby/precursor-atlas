@@ -103,6 +103,7 @@ pub fn bring<S: Read + Write>(talk: &mut Talk<S>, card: &Card, shelf: &mut dyn S
         return Err(Trouble::Offer);
     }
     if shelf::whole(shelf, &card.id).is_some_and(|c| c.hashes == card.hashes) {
+        shelf::tidy(shelf, &card.id);
         return Ok(());
     }
     if !shelf::start(shelf, card) {
@@ -185,7 +186,7 @@ fn check(card: &Card, shelf: &mut dyn Shelf, tell: &mut dyn FnMut(Step) -> bool)
             }
             sum.update(&b[..len as usize]);
             at += len;
-            if at % (256 * 1024) == 0 && !tell(Step::Checking { done: n * shelf::PIECE + at, of: card.size }) {
+            if at % (64 * 1024) == 0 && !tell(Step::Checking { done: n * shelf::PIECE + at, of: card.size }) {
                 return Err(Trouble::Stopped);
             }
         }

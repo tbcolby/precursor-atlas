@@ -1330,7 +1330,7 @@ pub fn make(plan: &Plan) -> World {
     }
 
     // The harbour of the first town: piers, a breakwater with a light, and boats.
-    let mut heads: Vec<u32> = Vec::new();
+    let mut heads: Vec<(u32, usize)> = Vec::new();
     let main_coast = coast.iter().max_by_key(|r| r.len()).cloned().unwrap_or_default();
     let islet_town = s.towns.iter().position(|t| s.ground.cell_of(t.at).is_some_and(|c| s.ground.piece[c] != 1));
     let mut ports: Vec<(usize, Vec<Pt>, bool)> = vec![(0, main_coast.clone(), true)];
@@ -1386,19 +1386,19 @@ pub fn make(plan: &Plan) -> World {
             let wide = if done.is_empty() { 16.0 } else { 9.0 };
             areas.push(Area { part: part::PIER, rings: vec![ring(&boxed(add(p, mul(out, long / 2.0 - 8.0)), out, long + 16.0, wide))] });
             if done.is_empty() {
-                heads.push(head);
+                heads.push((head, *t));
                 things.push(Thing { kind: Kind::FerryPort, rank: 40, name: format!("{} Ferry", s.towns[*t].name), at: units(tip), town: Some(*t), hours: String::new(), height: None });
             }
             done.push(p);
         }
         if *grand && !done.is_empty() {
             let p = done[0];
-            things.push(Thing { kind: Kind::Harbour, rank: 60, name: format!("{} Harbour", s.towns[*t].name), at: units(add(p, mul(unit(sub(p, at)), 260.0))), town: Some(*t), hours: String::new(), height: None });
+            things.push(Thing { kind: Kind::Harbour, rank: 60, name: format!("{} Harbor", s.towns[*t].name), at: units(add(p, mul(unit(sub(p, at)), 260.0))), town: Some(*t), hours: String::new(), height: None });
         }
     }
     // Ferries keep to the water.
     for k in 1..heads.len() {
-        let (a, b) = (s.nodes[heads[0] as usize], s.nodes[heads[k] as usize]);
+        let (a, b) = (s.nodes[heads[0].0 as usize], s.nodes[heads[k].0 as usize]);
         let g = &s.ground;
         let step = 2;
         let snap = |p: Pt| {
@@ -1413,12 +1413,12 @@ pub fn make(plan: &Plan) -> World {
             let end = p.len() - 1;
             (p[0], p[end]) = (a, b);
             relax(&mut p, 10);
-            let mut ids = vec![heads[0]];
+            let mut ids = vec![heads[0].0];
             for q in &p[1..end] {
                 ids.push(s.node(*q));
             }
-            ids.push(heads[k]);
-            let names = [0, k].map(|i| s.towns[ports[i].0].name.clone());
+            ids.push(heads[k].0);
+            let names = [0, k].map(|i| s.towns[heads[i].1].name.clone());
             s.way(ids, Road::Ferry, format!("{} to {} Ferry", names[0], names[1]), None);
         }
     }

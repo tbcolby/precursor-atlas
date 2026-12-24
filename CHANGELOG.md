@@ -1,5 +1,16 @@
 # What's new
 
+## 0.8.0: Buses and trains without a signal
+
+- F1, Buses and trains: the stops around the cross and their lines. Enter shows what leaves next, and Enter again where it goes and when it gets there. Left and right ask about another hour.
+- On any way, B looks for the same by bus and train, with up to two changes and the walks between them. Left and right take the ride before and the one after. Enter on a walk shows the way to the stop.
+- The times come from the file your transit agency publishes: `--times gtfs.zip` with `bake` or `atlas-send`. When a timetable has run out, the page says so. The island has its own buses, a train and a ferry.
+- **Miles and feet** by itself on maps of the United States and the United Kingdom, kilometers elsewhere: turns, the scale, what's near, loop walks, measuring, heights. Hours are 6 pm or 18:00 the same way. F1, Settings changes both.
+- American words and spelling: Pharmacies, Restrooms, ATMs, bike shop. The old words still find things.
+- Dense towns: looking around reads six times less from storage than in 0.7 (from 7.5 MB to 1.3 MB for 33 pictures of an invented town), and 14 times less on a real map of a city center. Only the ground that comes into view is drawn anew.
+- Getting a map: the page says how long is left. As soon as all of it is there you can use it, and Atlas checks it meanwhile. If the battery gives out at any point, it goes on where it was.
+- The menu has a new line, Buses and trains, after Settings. Settings has the place of Distances.
+
 ## 0.7.0: Four ways to look at it
 
 - F1, How the map looks. Up and down try each one on the map itself, Enter keeps it, Backspace leaves it as it was.

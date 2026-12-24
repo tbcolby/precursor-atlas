@@ -40,7 +40,7 @@ const TOWNS: &[&str] = &[
     "Winterholm", "Snapeshore", "Foxhollow", "Barrowby", "Merrin Head", "Selkie Bay", "Loomstead", "Crannock", "Buttergill", "Ashenbury",
     "Drumlow", "Heronsgate", "Otterspool", "Plumstone", "Quarrel Hill", "Reedham Lock", "Starling Green", "Thornaby Fell", "Umberleigh",
     "Vellacott", "Withy Bridge", "Applegarth", "Beacon Rise", "Cuckoo Mill", "Damson Row", "Ember Cross", "Flaxby", "Gullane Point",
-    "Honeychurch", "Ivelet", "Juniper Knott", "Kelp Harbour", "Lowsand", "Mallard End", "Nettlecombe", "Orchard Leigh", "Pike Rigg",
+    "Honeychurch", "Ivelet", "Juniper Knott", "Kelp Harbor", "Lowsand", "Mallard End", "Nettlecombe", "Orchard Leigh", "Pike Rigg",
 ];
 
 const ROOTS: &[&str] = &[
@@ -56,7 +56,7 @@ const ROOTS: &[&str] = &[
     "Copper", "Tin", "Pewter", "Silver", "Iron", "Amber", "Jet", "Coral", "Pearl", "Cinder", "Ember", "Beacon", "Candle", "Tallow", "Lamplighter",
     "Bell", "Chapel", "Abbey", "Priory", "Cloister", "Pilgrim", "Tithe", "Market", "Fair", "Butter", "Honey", "Pepper", "Salt", "Vinegar", "Ginger",
     "Cider", "Malt", "Windlass", "Capstan", "Tiller", "Rudder", "Spinnaker", "Halyard", "Cutter", "Ketch", "Lugger", "Schooner", "Ferryman",
-    "Pilot", "Harbour", "Quay", "Tide", "Ebb", "Shoal", "Strand", "Cliff", "Cove", "Dune", "Moor", "Fell", "Tarn", "Beck", "Brook", "Spring",
+    "Pilot", "Harbor", "Quay", "Tide", "Ebb", "Shoal", "Strand", "Cliff", "Cove", "Dune", "Moor", "Fell", "Tarn", "Beck", "Brook", "Spring",
     "Well", "Pump", "Bridge", "Ford", "Weir", "Lock", "Sluice", "Wharf", "Kiln", "Forge", "Anvil", "Bobbin", "Shuttle", "Loom", "Spindle",
     "Thimble", "Needle", "Button", "Ribbon", "Inkwell", "Quill", "Parchment", "Almanac", "Orrery", "Pendulum", "Sundial", "Hourglass", "Midsummer",
     "Michaelmas", "Candlemas", "Lammas", "Twelfth", "Morrow", "North", "South", "East", "West", "Upper", "Lower", "Long", "Short", "Broad", "Crooked",
@@ -152,8 +152,8 @@ impl Namer {
                 Kind::Hospital => format!("{town} Hospital"),
                 Kind::Doctor => format!("{root} Surgery"),
                 Kind::Museum => format!("Museum of {}", dice.pick(&["Clocks", "Small Boats", "Lost Letters", "Lighthouses", "Weather", "Knots", "Maps", "Kites", "Buttons"])),
-                Kind::Theatre => format!("{} Theatre", dice.pick(&["Royal", "Lantern", "Harbour", "Pocket", "Old Rope"])),
-                Kind::Hotel => format!("{} Hotel", dice.pick(&["Harbour", "Grand", "Lighthouse", "Seaview", "Station", "Half Moon"])),
+                Kind::Theatre => format!("{} Theater", dice.pick(&["Royal", "Lantern", "Harbor", "Pocket", "Old Rope"])),
+                Kind::Hotel => format!("{} Hotel", dice.pick(&["Harbor", "Grand", "Lighthouse", "Seaview", "Station", "Half Moon"])),
                 Kind::Windmill => format!("{who}'s Mill"),
                 Kind::Castle => format!("{who} Castle"),
                 Kind::Park => format!("{} {}", if dice.chance(0.5) { root } else { who }, dice.pick(&["Park", "Gardens", "Green", "Common", "Fields"])),

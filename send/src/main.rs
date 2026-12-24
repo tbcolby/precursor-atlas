@@ -22,6 +22,7 @@ Hands a map or a walk to Atlas on a Precursor.
 
 A walk that the Precursor sends is written into the folder you start this in.
 
+  --times FILE buses and trains for the map: a GTFS file of your transit agency, zip or folder
   --miles N    how far each way, 0.25 to 10 (1 if you don't say)
   --lan        let the network this computer is on reach it. Without it, only this computer can.
   --port N     another port than 7766
@@ -45,6 +46,7 @@ struct Args {
     lan: bool,
     port: Option<u16>,
     save: Option<String>,
+    times: Option<String>,
     curl: Option<String>,
 }
 
@@ -58,6 +60,7 @@ fn args() -> Result<Args, String> {
             "--miles" => out.miles = Some(next()?.parse().map_err(|_| "Miles are a number.".to_string()).and_then(miles)?),
             "--lan" => out.lan = true,
             "--port" => out.port = Some(next()?.parse().map_err(|_| "A port is a number up to 65535.")?),
+            "--times" => out.times = Some(next()?),
             "--save" => out.save = Some(next()?),
             // For tests: a program that stands in for curl.
             "--curl" => out.curl = Some(next()?),
@@ -91,7 +94,10 @@ fn own_address() -> Option<IpAddr> {
 fn run() -> Result<(), String> {
     let a = args()?;
     let web = a.curl.map_or_else(Web::default, |c| Web { curl: c.into() });
-    let mut counter = Counter::new(web, |w| say!("{w}"));
+    if let Some(t) = a.times.as_ref().filter(|t| !std::path::Path::new(t).exists()) {
+        return Err(format!("{t}: there is no such file."));
+    }
+    let mut counter = Counter::new(web, |w| say!("{w}")).times(a.times);
     if let Some(f) = &a.walk {
         let text = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
         let name = counter.offer_walk(&String::from_utf8_lossy(&text)).map_err(|e| format!("{f}: {e}"))?;

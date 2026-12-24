@@ -88,10 +88,10 @@ pub fn minute(seconds: u64) -> u32 {
     ((seconds / 60 + 3 * DAY as u64) % WEEK as u64) as u32
 }
 
-/// A time of day: "18:00", or "6 pm" for those who count in miles.
-pub fn clock(minute: u32, miles: bool) -> String {
+/// A time of day: "18:00", or "6 pm" for those whose clocks go to 12.
+pub fn clock(minute: u32, twelve: bool) -> String {
     let (h, m) = (minute % DAY / 60, minute % 60);
-    if !miles {
+    if !twelve {
         return format!("{h}:{m:02}");
     }
     match (h, m) {
@@ -106,19 +106,19 @@ pub fn clock(minute: u32, miles: bool) -> String {
 }
 
 /// "Wed 14:20".
-pub fn moment(minute: u32, miles: bool) -> String { format!("{} {}", &DAYS[(minute / DAY % 7) as usize][..3], clock(minute, miles)) }
+pub fn moment(minute: u32, twelve: bool) -> String { format!("{} {}", &DAYS[(minute / DAY % 7) as usize][..3], clock(minute, twelve)) }
 
-/// A few words for a list: "open till 18:00". Nothing if nobody knows.
-pub fn brief(state: State, now: u32, miles: bool) -> String {
+/// A few words for a list: "open until 18:00". Nothing if nobody knows.
+pub fn brief(state: State, now: u32, twelve: bool) -> String {
     let when = |m: u32| {
         // Tonight, even if that is past midnight, needs no day.
         let ahead = (m + WEEK - now) % WEEK;
         let same = now / DAY == m / DAY && ahead < DAY || ahead < 12 * 60 && m % DAY < 6 * 60;
-        if same { clock(m, miles) } else { moment(m, miles) }
+        if same { clock(m, twelve) } else { moment(m, twelve) }
     };
     match state {
         State::Open(None) => "open day and night".into(),
-        State::Open(Some(m)) => format!("open till {}", when(m)),
+        State::Open(Some(m)) => format!("open until {}", when(m)),
         State::Closed(Some(m)) => format!("closed, opens {}", when(m)),
         State::Closed(None) => "closed for good".into(),
         State::Unknown => String::new(),
@@ -126,8 +126,8 @@ pub fn brief(state: State, now: u32, miles: bool) -> String {
 }
 
 /// One day in words: "9:00 to 12:30, 14:00 to 18:00".
-pub fn day(h: &Hours, day: u32, miles: bool) -> String {
-    let all: Vec<String> = h.day(day).iter().map(|&(a, b)| if a == 0 && b >= DAY { "all day".to_string() } else { format!("{} to {}", clock(a, miles), clock(b, miles)) }).collect();
+pub fn day(h: &Hours, day: u32, twelve: bool) -> String {
+    let all: Vec<String> = h.day(day).iter().map(|&(a, b)| if a == 0 && b >= DAY { "all day".to_string() } else { format!("{} to {}", clock(a, twelve), clock(b, twelve)) }).collect();
     if all.is_empty() { "closed".into() } else { all.join(", ") }
 }
 
@@ -168,8 +168,8 @@ mod tests {
         assert_eq!(minute(1_797_984_000 + 14 * 3600 + 20 * 60 + 59), at(2, 14, 20));
         assert_eq!([moment(at(2, 14, 20), false), moment(at(2, 14, 20), true), moment(at(6, 0, 5), true)], ["Wed 14:20", "Wed 2:20 pm", "Sun 12:05 am"]);
         let say = |s, now| brief(s, now, false);
-        assert_eq!(say(State::Open(Some(at(2, 18, 0))), at(2, 14, 0)), "open till 18:00");
-        assert_eq!(say(State::Open(Some(at(3, 2, 0))), at(2, 22, 0)), "open till 2:00");
+        assert_eq!(say(State::Open(Some(at(2, 18, 0))), at(2, 14, 0)), "open until 18:00");
+        assert_eq!(say(State::Open(Some(at(3, 2, 0))), at(2, 22, 0)), "open until 2:00");
         assert_eq!(say(State::Closed(Some(at(3, 8, 0))), at(2, 22, 0)), "closed, opens Thu 8:00");
         // The same day of next week isn't today.
         assert_eq!(say(State::Closed(Some(at(2, 8, 0))), at(2, 22, 0)), "closed, opens Wed 8:00");

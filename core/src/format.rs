@@ -28,7 +28,10 @@ pub const GRAPH: usize = 7;
 /// from before 0.5 have neither.
 pub const PLACES: usize = 10;
 pub const HOURS: usize = 11;
-pub const SECTIONS: usize = 12;
+/// When buses and trains go, if somebody added it. Maps from 0.8 on may have it. It
+/// isn't in the table of the others but after the corner, where older apps don't look.
+pub const TIMES: usize = 12;
+pub const SECTIONS: usize = 13;
 
 /// Tiles are found through blocks of 16 by 16.
 pub const BLOCK: u32 = 16;
@@ -243,7 +246,26 @@ const KINDS: [(Kind, &str); 54] = {
 impl Kind {
     pub fn from(n: u8) -> Self { KINDS.get(n as usize).map_or(Kind::Other, |k| k.0) }
 
-    pub fn name(self) -> &'static str { KINDS.get(self as usize).map_or("place", |k| k.1) }
+    /// What it is called on the screen.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::District => "neighborhood",
+            Kind::Pub => "bar",
+            Kind::Shop => "store",
+            Kind::Theatre => "theater",
+            Kind::Campsite => "campground",
+            Kind::Harbour => "harbor",
+            Kind::Viewpoint => "overlook",
+            Kind::Toilets => "restroom",
+            Kind::BicycleShop => "bike shop",
+            Kind::Grocer => "grocery store",
+            Kind::Cash => "ATM",
+            _ => self.word(),
+        }
+    }
+
+    /// What it is called in the index of words. Maps that are out there have these.
+    pub fn word(self) -> &'static str { KINDS.get(self as usize).map_or("place", |k| k.1) }
 
     pub fn all() -> impl Iterator<Item = Kind> { KINDS.iter().map(|k| k.0) }
 
@@ -388,7 +410,7 @@ impl Header {
             b.extend(v.to_le_bytes());
         }
         b.extend([self.shift, self.levels.len() as u8]);
-        for v in self.scale.iter().copied().chain(self.sections.iter().flat_map(|s| [s.0, s.1])) {
+        for v in self.scale.iter().copied().chain(self.sections[..TIMES].iter().flat_map(|s| [s.0, s.1])) {
             b.extend(v.to_le_bytes());
         }
         for l in &self.levels {
@@ -409,6 +431,14 @@ impl Header {
             b.push(1);
             b.extend(c.west.to_le_bytes());
             b.extend(c.top.to_le_bytes());
+        }
+        let times = self.sections[TIMES];
+        if times.1 > 0 {
+            if self.corner.is_none() {
+                b.push(0);
+            }
+            b.push(1);
+            [times.0, times.1].iter().for_each(|v| b.extend(v.to_le_bytes()));
         }
         b.resize(HEADER - 4, 0);
         let sum = crc32(&b);
@@ -442,7 +472,7 @@ impl Header {
         for v in h.scale.iter_mut() {
             *v = t.u32()?;
         }
-        for s in h.sections.iter_mut() {
+        for s in h.sections[..TIMES].iter_mut() {
             *s = (t.u32()?, t.u32()?);
         }
         for _ in 0..levels {
@@ -454,6 +484,9 @@ impl Header {
         if t.u8() == Some(1) {
             let mut f = || t.bytes(8).and_then(|b| b.try_into().ok()).map(f64::from_le_bytes);
             h.corner = f().zip(f()).map(|(west, top)| Corner { west, top }).filter(Corner::makes_sense);
+        }
+        if t.u8() == Some(1) {
+            h.sections[TIMES] = (t.u32()?, t.u32()?);
         }
         Some(h)
     }

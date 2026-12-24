@@ -28,13 +28,13 @@ const REACH: i64 = 50_000;
 pub(crate) struct Row {
     pub near: Near,
     name: String,
-    /// "cafe, open till 18:00".
+    /// "cafe, open until 18:00".
     line: String,
 }
 
 impl Atlas {
     /// The clock of the device, in seconds of local time since 1970. `None`: it isn't set.
-    pub fn clock(&mut self, now: Option<u64>) { self.clock = now.map(hours::minute); }
+    pub fn clock(&mut self, now: Option<u64>) { (self.clock, self.now) = (now.map(hours::minute), now.map(|s| s / 60)); }
 
     /// The minute of the week that is asked about: now, or another one.
     fn moment(&self) -> Option<u32> { self.when.or(self.clock) }
@@ -45,6 +45,7 @@ impl Atlas {
             self.word = "This map was made before Atlas could look for that. Get it again from your computer.".into();
             return;
         }
+        self.artist.forget();
         self.map.forget_tiles();
         let at = self.centre;
         let nearest = (0..GROUPS.len()).map(|g| near::nearest(&mut self.map, g, at, REACH, 1, |_, _| true).first().map(|n| n.at)).collect();
@@ -63,8 +64,9 @@ impl Atlas {
     }
 
     fn list_near(&mut self, group: usize, only_open: bool) {
+        self.artist.forget();
         self.map.forget_tiles();
-        let (at, now, miles) = (self.centre, self.moment(), self.miles);
+        let (at, now, twelve) = (self.centre, self.moment(), self.twelve);
         let found = near::nearest(&mut self.map, group, at, REACH, MOST, |map, n| {
             !only_open || now.zip(n.hours).and_then(|(now, h)| Some(hours::read(map, h)?.state(now))).is_some_and(|s| matches!(s, State::Open(_)))
         });
@@ -72,7 +74,7 @@ impl Atlas {
         for n in found {
             let name = n.record.and_then(|r| record(&mut self.map, r)).map(|r| r.name).unwrap_or_default();
             let mut line = if name.is_empty() { String::new() } else { capital(n.kind.name()) };
-            let when = self.when_open(n.kind, n.hours, now, miles);
+            let when = self.when_open(n.kind, n.hours, now, twelve);
             if !when.is_empty() {
                 line = if line.is_empty() { capital(&when) } else { format!("{line}, {when}") };
             }
@@ -81,10 +83,10 @@ impl Atlas {
         self.open = Page::Near { group, only_open, list, sel: 0 };
     }
 
-    fn when_open(&mut self, kind: Kind, id: Option<u32>, now: Option<u32>, miles: bool) -> String {
+    fn when_open(&mut self, kind: Kind, id: Option<u32>, now: Option<u32>, twelve: bool) -> String {
         match (id.and_then(|h| hours::read(&mut self.map, h)), now) {
             (Some(h), _) if h.always() => "open day and night".into(),
-            (Some(h), Some(now)) => Some(brief(h.state(now), now, miles)).filter(|b| !b.is_empty()).unwrap_or_else(|| "see its hours".into()),
+            (Some(h), Some(now)) => Some(brief(h.state(now), now, twelve)).filter(|b| !b.is_empty()).unwrap_or_else(|| "see its hours".into()),
             (Some(_), None) => "see its hours".into(),
             (None, _) if near::keeps_hours(kind) => "hours not known".into(),
             _ => String::new(),
@@ -172,8 +174,8 @@ impl Atlas {
         head(&mut self.page, GROUPS[group].0);
         let (centre, miles) = (self.centre, self.miles);
         let when = match (self.when, self.clock) {
-            (Some(m), _) => format!("At {}", moment(m, miles)),
-            (None, Some(m)) => format!("Now, {}", moment(m, miles)),
+            (Some(m), _) => format!("At {}", moment(m, self.twelve)),
+            (None, Some(m)) => format!("Now, {}", moment(m, self.twelve)),
             _ => "The clock isn't set".into(),
         };
         let keeps = !matches!(GROUPS[group].1, Kind::Drinking | Kind::Bench);
@@ -217,13 +219,13 @@ impl Atlas {
 
     pub(crate) fn paint_hours(&mut self, name: &str, h: &Hours) {
         head(&mut self.page, name);
-        let (now, miles) = (self.clock, self.miles);
+        let (now, twelve) = (self.clock, self.twelve);
         let c = &mut self.page;
         let w = c.w;
         let mut y = 44;
         if h.text.is_empty() {
             let state = match now {
-                Some(now) => capital(&brief(h.state(now), now, miles)),
+                Some(now) => capital(&brief(h.state(now), now, twelve)),
                 None => "The clock isn't set, so see for yourself".to_string(),
             };
             y = WIDE.wrap(c, EDGE, y, w - 2 * EDGE, 2, &state) + 12;
@@ -232,7 +234,7 @@ impl Atlas {
                 if today {
                     c.frame(Rect::new(4, y - 6, w - 5, y + 18), true);
                 }
-                let text = hours::day(h, i as u32, miles);
+                let text = hours::day(h, i as u32, twelve);
                 BOLD.text(c, EDGE, y, d);
                 y = if today { BOLD } else { PLAIN_TEXT }.wrap(c, 104, y, w - 104 - EDGE, 3, &capital(&text)) + 14;
             }
@@ -248,10 +250,10 @@ impl Atlas {
         foot(c, &["Any key the map"]);
     }
 
-    /// "Cafe in Harrowmere" and, if anyone knows, "open till 18:00".
+    /// "Cafe in Harrowmere" and, if anyone knows, "open until 18:00".
     pub(crate) fn with_hours(&mut self, line: String, near: Option<&Near>) -> String {
         let Some(n) = near.filter(|n| n.hours.is_some()) else { return line };
-        let words = self.when_open(n.kind, n.hours, self.clock, self.miles);
+        let words = self.when_open(n.kind, n.hours, self.clock, self.twelve);
         if line.is_empty() { words } else { format!("{line}, {words}") }
     }
 

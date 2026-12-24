@@ -145,6 +145,7 @@ impl Atlas {
 
     fn walk_plan(&mut self, sel: usize) {
         let end = if self.plan.home { End::Home } else { End::Anywhere };
+        self.artist.forget();
         self.map.for_ways();
         if !self.plan.own_order {
             let all: Vec<P> = self.plan.places.iter().map(|p| p.at).collect();
@@ -187,9 +188,10 @@ impl Atlas {
     }
 
     fn find_round(&mut self, at: P, want: u32, turn: usize, not: u32) {
+        self.artist.forget();
         self.map.for_ways();
         let Some((turn, r)) = trip::round(&mut self.map, at, self.mode, want, turn, not) else {
-            self.word = if not > 0 { "There is no other round walk of that length from here" } else { "There is no round walk of that length from here. Try another length, or begin elsewhere." }.into();
+            self.word = if not > 0 { "There is no other loop walk of that length from here" } else { "There is no loop walk of that length from here. Try another length, or begin elsewhere." }.into();
             return;
         };
         let place = Place { at, name: if self.here == Some(at) { "where you are".into() } else { "where you began".into() } };
@@ -229,7 +231,7 @@ impl Atlas {
         let mut text = if !j.name.is_empty() {
             j.name.clone()
         } else if j.round > 0 {
-            format!("Round walk, {}", say::distance(t.route.length as u64, self.miles))
+            format!("Loop walk, {}", say::distance(t.route.length as u64, self.miles))
         } else {
             j.to.name.clone()
         };
@@ -275,7 +277,7 @@ impl Atlas {
         let t = self.trip.as_ref().ok_or("There is no way on the map to give")?;
         let c = self.map.header.corner.ok_or("This map was made before Atlas 0.6 and doesn't say where on the globe it is. Get it again from your computer.")?;
         let j = &t.journey;
-        let name = if j.name.is_empty() { if j.round > 0 { "Round walk".to_string() } else { format!("Way to {}", j.to.name) } } else { j.name.clone() };
+        let name = if j.name.is_empty() { if j.round > 0 { "Loop walk".to_string() } else { format!("Way to {}", j.to.name) } } else { j.name.clone() };
         let ends = [&j.from, &j.to].into_iter().take(if j.from.at == j.to.at { 1 } else { 2 });
         // The ends stand where the line ends, so that no neighbour is taken for them.
         let line = &t.route.line;
@@ -313,6 +315,7 @@ impl Atlas {
         // Places on the way, where they come on it.
         let along = |p: P| line.iter().enumerate().map(|(i, q)| (distance(p, *q), i)).min().unwrap_or_default();
         let on_the_way: Vec<(usize, Place)> = named.iter().filter(|s| ![&j.from, &j.to].iter().any(|e| e.name == s.name && distance(e.at, s.at) < BESIDE)).map(|s| (along(s.at), s)).filter(|((far, _), _)| *far < 4 * BESIDE).map(|((_, i), s)| (i, s.clone())).take(MOST_STOPS).collect();
+        self.artist.forget();
         self.map.for_ways();
         let mode = if self.mode == Mode::Car { Mode::Foot } else { self.mode };
         let mut stops;
@@ -381,7 +384,7 @@ impl Atlas {
             let (title, line) = match r {
                 Shelf::Plan if self.plan.places.is_empty() => ("Several stops".to_string(), "Atlas finds the best order".to_string()),
                 Shelf::Plan => ("Several stops".into(), format!("You have put together {}", self.plan.places.len())),
-                Shelf::Round => ("A round walk".into(), "As long as you like, and back where you began".into()),
+                Shelf::Round => ("A loop walk".into(), "As long as you like, and back where you began".into()),
                 Shelf::Kept(k) => (self.trips[*k].journey.name.clone(), describe(&self.trips[*k])),
                 Shelf::Take => ("Get a walk from your computer".into(), "A GPX file, from the program atlas-send".into()),
             };
@@ -429,7 +432,7 @@ impl Atlas {
     }
 
     pub(crate) fn paint_round(&mut self) {
-        head(&mut self.page, "A round walk");
+        head(&mut self.page, "A loop walk");
         let want = self.halves * half(self.miles);
         let from = if self.here.is_some() { "It begins and ends where you are.".to_string() } else { "It begins and ends at the cross on the map. If you say where you are, it begins there.".into() };
         let c = &mut self.page;
@@ -529,7 +532,7 @@ pub(crate) fn heading(j: &Journey) -> (String, String) {
     let named = j.stops.iter().filter(|s| !s.name.is_empty()).count();
     let name = |usual: String| if j.name.is_empty() { usual } else { j.name.clone() };
     if j.round > 0 {
-        ("From where you begin and back".into(), name("A round walk".into()))
+        ("From where you begin and back".into(), name("A loop walk".into()))
     } else if named > 0 {
         let end = if j.from.at == j.to.at { "and back".to_string() } else { format!("to {}", j.to.name) };
         (format!("From {}, {named} stop{}, {end}", j.from.name, if named == 1 { "" } else { "s" }), name(format!("Trip to {}", if j.from.at == j.to.at { &j.stops.iter().rfind(|s| !s.name.is_empty()).unwrap_or(&j.to).name } else { &j.to.name })))

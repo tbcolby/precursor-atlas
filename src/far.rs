@@ -6,7 +6,8 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use atlas_core::maps::{Line, Want, Wish};
-use atlas_core::shelf::{Card, Shelf};
+use atlas_core::pace::Pace;
+use atlas_core::shelf::{self, Card, Shelf};
 use atlas_link::fetch::{ask, bring, call, connect, keep, Step, Trouble};
 use atlas_link::wire::{Code, LinkError, Talk};
 use atlas_link::{Answer, Ask};
@@ -51,6 +52,13 @@ impl Far {
     }
 
     pub fn call(&mut self, wish: Wish) {
+        self.begin(Err(wish));
+    }
+
+    /// Make sure of a map that is here. No computer is needed.
+    pub fn check(&mut self, id: String) { self.begin(Ok(id)); }
+
+    fn begin(&mut self, what: Result<String, Wish>) {
         self.stop();
         self.stop = Arc::default();
         let (line, stop, cid, op) = (self.line.clone(), self.stop.clone(), self.cid, self.op);
@@ -90,8 +98,14 @@ impl Far {
                 }
                 on
             };
-            tell(Line::Calling);
-            let end = match if wish.want == Want::Map { get(&wish, &mut disk, &tell).map(|card| Line::Done(card.id, card.title)) } else { walk(&wish) } {
+            let done = |card: Card| Line::Done(card.id, card.title);
+            let end = match match &what {
+                Ok(id) => check(id, &mut disk, &tell).map(done),
+                Err(wish) => {
+                    tell(Line::Calling);
+                    if wish.want == Want::Map { get(wish, &mut disk, &tell).map(done) } else { walk(wish) }
+                }
+            } {
                 Ok(end) => end,
                 Err(why) => Line::Failed(why),
             };
@@ -171,6 +185,34 @@ impl Shelf for Patient {
     fn remove(&mut self, name: &str) -> bool { self.wait(|d| d.remove(name)) }
 }
 
+/// Steps of a copy as news, with the time that is left.
+struct Steps<'a> {
+    id: String,
+    from: Instant,
+    getting: Pace,
+    checking: Pace,
+    tell: &'a dyn Fn(Line) -> bool,
+}
+
+impl<'a> Steps<'a> {
+    fn new(id: &str, tell: &'a dyn Fn(Line) -> bool) -> Self { Self { id: id.into(), from: Instant::now(), getting: Pace::default(), checking: Pace::default(), tell } }
+
+    fn hear(&mut self, s: Step) -> bool {
+        let ms = self.from.elapsed().as_millis() as u64;
+        (self.tell)(match s {
+            Step::Getting { done, of } => Line::Getting { done, of, left: self.getting.step(done, of, ms) },
+            Step::Checking { done, of } => Line::Checking { id: self.id.clone(), done, of, left: self.checking.step(done, of, ms) },
+        })
+    }
+}
+
+fn check(id: &str, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
+    let (card, _) = shelf::here(disk, id).ok_or("That map isn't all here. Get it once more, and only the rest comes over.")?;
+    let mut steps = Steps::new(id, tell);
+    keep(&card, disk, &mut |s| steps.hear(s)).map_err(|t| t.text().to_string())?;
+    Ok(card)
+}
+
 fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
     let code = Code::parse(&wish.code).ok_or("There is a typing mistake in the code.")?;
     let xns = xous_names::XousNames::new().map_err(|_| NO_RANDOM)?;
@@ -180,6 +222,8 @@ fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<C
     let mut asked = wish.place.is_empty();
     // Breaks of the line, and how often storage was too slow for it.
     let (mut breaks, mut waits) = (0, 0);
+    // The time that is left is known better after each break, not worse.
+    let mut steps: Option<Steps> = None;
     loop {
         let mut once = || -> Result<Card, Result<Trouble, String>> {
             let mut random = [0u8; 32];
@@ -216,11 +260,9 @@ fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<C
             found = Some(card.clone());
             let slow = disk.slow.clone();
             slow.store(false, SeqCst);
+            let steps = steps.get_or_insert_with(|| Steps::new(&card.id, tell));
             let mut step = |s: Step| {
-                tell(match s {
-                    Step::Getting { done, of } => Line::Getting { done, of },
-                    Step::Checking { done, of } => Line::Checking { done, of },
-                }) && !(slow.load(SeqCst) && matches!(s, Step::Getting { .. }))
+                steps.hear(s) && !(slow.load(SeqCst) && matches!(s, Step::Getting { .. }))
             };
             match bring(talk, &card, disk, &mut step) {
                 Err(Trouble::Stopped) if disk.slow.load(SeqCst) => return Err(Ok(LinkError::Line.into())),

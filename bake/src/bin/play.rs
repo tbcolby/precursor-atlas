@@ -71,12 +71,12 @@ fn main() {
                 continue;
             }
             "~getting" => {
-                app.line_news(Line::Getting { done: 3_300_000, of: 5_800_000 });
+                app.line_news(Line::Getting { done: 3_300_000, of: 5_800_000, left: Some(74) });
                 app.draw(|_, _| {});
                 continue;
             }
             "~checking" => {
-                app.line_news(Line::Checking { done: 1_300_000, of: 5_800_000 });
+                app.line_news(Line::Checking { id: "00000001".into(), done: 1_300_000, of: 5_800_000, left: Some(74) });
                 app.draw(|_, _| {});
                 continue;
             }
