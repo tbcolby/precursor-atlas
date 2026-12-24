@@ -5,7 +5,7 @@ mod common;
 
 use atlas_bake::{build, osm, world::World, Cut};
 use atlas_core::canvas::P;
-use atlas_core::format::{part, Kind, Mode, Road};
+use atlas_core::format::{each_height, part, tile_part, Kind, Mode, Road};
 use atlas_core::map::Map;
 use atlas_core::route::{crossings, nearest, way, Route, Turn};
 use atlas_core::search::{find, name_of};
@@ -170,4 +170,22 @@ fn a_huge_wood() {
     };
     assert!(!covered(&world, part::WOOD, clear(10.005, 45.005)));
     assert!(covered(&world, part::WOOD, clear(10.0, 45.0)));
+}
+
+/// Heights as people write them. What makes no sense is no height, and never a wrong one.
+#[test]
+fn heights() {
+    for (ele, want) in [("412", Some(412)), ("412.6 m", Some(413)), ("412,6", Some(413)), ("1,352 ft", Some(412)), ("1352'", Some(412)), ("-3", Some(-3)), ("", None), ("high", None), ("99999", None), ("400;412", None), ("400-412", None), ("1,352", None)] {
+        let text = format!("<osm version='0.6'><node id='1' lat='50' lon='0'/><node id='2' lat='50.01' lon='0.01'/><node id='3' lat='50.005' lon='0.005'><tag k='natural' v='peak'/><tag k='name' v='Old Tor'/><tag k='ele' v=\"{ele}\"/></node><way id='1'><nd ref='1'/><nd ref='2'/><tag k='highway' v='path'/></way></osm>");
+        let world = osm::read(&text, "Tor").unwrap();
+        let top = world.things.iter().find(|t| t.kind == Kind::Hill).unwrap();
+        assert_eq!(top.height, want, "{ele:?}");
+        // And it comes out of the file as it went in.
+        let mut m = common::open(Box::leak(build::build(&world).0.into_boxed_slice()));
+        let (level, mut got) = (m.header.levels[0], Vec::new());
+        let min = m.header.min;
+        let tile = m.tile(0, (top.at.0 >> level.tile) - (min.0 >> level.tile), (top.at.1 >> level.tile) - (min.1 >> level.tile)).unwrap();
+        each_height(tile_part(&tile.bytes, part::HEIGHT), tile.origin, level.q, |p, h| got.push((atlas_core::canvas::distance(p, top.at) < 8, h)));
+        assert_eq!(got, want.map(|h| (true, h)).into_iter().collect::<Vec<_>>(), "{ele:?}");
+    }
 }

@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use crate::canvas::{clip_line, isqrt, walk, Canvas, Rect, Shape, P};
 use crate::format::{each_line, each_ring, each_spot, part, tile_part, Kind, Road};
+use crate::look::Look;
 use crate::map::{Map, Tile};
 use crate::signs;
 use crate::view::View;
@@ -13,23 +14,6 @@ use crate::view::View;
 /// The shapes are drawn a little beyond the edge, so that the ruling of the
 /// water knows about a shore just out of sight.
 const MARGIN: i32 = 16;
-
-/// Width of a road in dots, by zoom (rows, a dot is half a metre in the first)
-/// and by class. 0 is not drawn. From 4 on a road is white with a rim.
-const WIDTHS: [[i32; 5]; 10] = [
-    [29, 23, 21, 19, 11],
-    [21, 17, 15, 13, 7],
-    [13, 11, 9, 7, 4],
-    [9, 7, 6, 4, 1],
-    [7, 5, 4, 1, 1],
-    [6, 5, 1, 1, 1],
-    [5, 3, 1, 1, 0],
-    [4, 2, 1, 0, 0],
-    [3, 2, 1, 0, 0],
-    [3, 1, 0, 0, 0],
-];
-
-pub fn road_width(road: Road, shift: u8) -> i32 { WIDTHS[(shift as usize).min(9)].get(road as usize).copied().unwrap_or(1) }
 
 /// A piece of road as it lies on the screen.
 #[derive(Clone, Copy)]
@@ -44,6 +28,15 @@ pub struct Piece {
 /// What is needed for one picture. Kept between pictures, so that memory is
 /// asked for only once.
 pub struct Artist {
+    pub look: Look,
+    /// A way lies on the streets, so their names need a rim.
+    pub way: bool,
+    /// A cross will be drawn in the middle.
+    pub cross: bool,
+    /// And there is a sign under it.
+    pub signed: bool,
+    /// Heights in feet.
+    pub miles: bool,
     mask: Canvas,
     shape: Shape,
     points: Vec<P>,
@@ -65,6 +58,11 @@ fn short(p: P) -> (i16, i16) { (p.0.clamp(-16_000, 16_000) as i16, p.1.clamp(-16
 impl Artist {
     pub fn new(w: i32, h: i32) -> Self {
         Self {
+            look: Look::default(),
+            miles: false,
+            way: false,
+            cross: false,
+            signed: false,
             mask: Canvas::new(w + 2 * MARGIN, h + 2 * MARGIN),
             shape: Shape::default(),
             points: Vec::new(),
@@ -217,17 +215,20 @@ impl Artist {
             }
         }
         let corner = view.corner();
-        if self.cover(map, view, q, part::SAND) {
+        let look = self.look;
+        if !look.solid() && self.cover(map, view, q, part::SAND) {
             self.stipple(c, view, 2);
         }
         if self.cover(map, view, q, part::PARK) {
-            self.stipple(c, view, 4);
+            if !look.solid() {
+                self.stipple(c, view, 4);
+            }
             self.rim(c, true);
         }
         if self.cover(map, view, q, part::WOOD) {
-            self.trees(c, view);
+            if look.solid() { self.stipple(c, view, 3) } else { self.trees(c, view) }
         }
-        if shift >= 3 && self.cover(map, view, q, part::TOWN) {
+        if shift >= 3 && look == Look::Engraved && self.cover(map, view, q, part::TOWN) {
             // Upright ruling; the streets are cut out of it below.
             // From near by the streets have rims, and a light tone is enough.
             let every = match shift {
@@ -240,7 +241,9 @@ impl Artist {
         }
         self.water(map, view, q, c);
         self.lines(map, view, q, c);
-        self.hills(map, view, q, c);
+        if look != Look::Hiking {
+            self.hills(map, view, q, c);
+        }
         self.buildings(map, view, q, c);
         self.roads(map, view, c);
         self.neatline(map, view, c);
@@ -268,6 +271,9 @@ impl Artist {
             return;
         }
         let corner = view.corner();
+        if self.look.solid() {
+            return self.flat_water(c, corner);
+        }
         // How near the shore: the land grown a few dots into the water.
         let water = self.mask.bits.clone();
         self.mask.bits.iter_mut().for_each(|b| *b = !*b);
@@ -307,6 +313,17 @@ impl Artist {
             let (last, m) = (c.stride() - 1, (1u32 << (c.w % 32)) - 1);
             (0..c.h).for_each(|y| c.row_mut(y)[last] &= m);
         }
+    }
+
+    /// Water with few lines: a thick shore, and strokes far apart. The mask says where it is.
+    fn flat_water(&mut self, c: &mut Canvas, corner: P) {
+        let (every, thick, shore) = if self.look == Look::Bold { (12, 2, 3) } else { (10, 1, 2) };
+        self.through(c, |y, out, m, _| *out = *out & !m | if (y + corner.1).rem_euclid(every) < thick { m } else { 0 });
+        let water = core::mem::take(&mut self.mask.bits);
+        self.mask.bits = water.iter().map(|b| !b).collect();
+        (0..shore).for_each(|_| self.mask.spread(&mut self.row));
+        self.mask.bits.iter_mut().zip(&water).for_each(|(near, w)| *near &= w);
+        self.through(c, |_, out, m, _| *out |= m);
     }
 
     /// Streams, piers and the railway.
@@ -406,7 +423,9 @@ impl Artist {
     }
 
     fn buildings(&mut self, map: &mut Map, view: &View, q: u8, c: &mut Canvas) {
-        if view.shift > 2 {
+        // Where streets are solid, houses would drown them: only their outline, from close by.
+        let look = self.look;
+        if view.shift > if look.solid() { 0 } else { 2 } {
             return;
         }
         for i in 0..self.tiles.len() {
@@ -422,7 +441,12 @@ impl Artist {
                 for i in 0..ring.len() {
                     shape.edge(to(ring[i]), to(ring[(i + 1) % ring.len()]));
                 }
-                if last {
+                if look.solid() {
+                    for i in 0..ring.len() {
+                        c.line(view.dot(ring[i]), view.dot(ring[(i + 1) % ring.len()]), true, None, 0);
+                    }
+                    shape.clear();
+                } else if last {
                     shape.fill(c, true);
                     shape.clear();
                 }
@@ -467,17 +491,20 @@ impl Artist {
                 f((w[0].0 as i32, w[0].1 as i32), (w[1].0 as i32, w[1].1 as i32));
             }
         };
-        let shift = view.shift;
+        let (shift, look) = (view.shift, self.look);
+        let hiking = look == Look::Hiking;
         // Footpaths first: they end where a street begins.
-        for p in self.pieces.iter().filter(|p| p.road >= Road::Path) {
+        // From afar they are for walkers only.
+        for p in self.pieces.iter().filter(|p| p.road >= Road::Path && (shift < 5 || hiking || p.road == Road::Ferry)) {
             let mut phase = 0;
             let dash = match p.road {
                 Road::Ferry => (6, 6),
                 Road::Steps => (1, 1),
+                _ if hiking && shift < 5 => (6, 3),
                 _ => (3, 2),
             };
             each(self, p, &mut |a, b| {
-                let bold = shift == 0 && p.road != Road::Ferry || p.road == Road::Steps && shift < 2;
+                let bold = (shift == 0 || shift < 5 && (hiking || look == Look::Bold)) && p.road == Road::Path || p.road == Road::Steps && shift < 1 || p.road == Road::Steps && shift < 2;
                 c.stroke(a, b, if bold { 5 } else { 3 }, false);
                 if p.road == Road::Steps && shift < 2 {
                     rungs(c, a, b, 3 + 2 * (shift == 0) as i32);
@@ -490,10 +517,22 @@ impl Artist {
                 }
             });
         }
+        if look.solid() {
+            // A light edge keeps two streets side by side apart.
+            for road in [Road::Service, Road::Street, Road::Second, Road::Main, Road::Motorway] {
+                let w = look.road(road, shift);
+                for (wide, on) in [(w + 2, false), (w, true)] {
+                    if w > 0 && (on || w > 2) {
+                        self.pieces.iter().filter(|p| p.road == road).for_each(|p| each(self, p, &mut |a, b| c.stroke(a, b, wide, on)));
+                    }
+                }
+            }
+            return;
+        }
         // From afar a street is a white cut through a ruled town, and a thin line
         // outside it.
-        let cut = |w: i32| w > 0 && w <= 3 && shift >= 3;
-        if self.pieces.iter().any(|p| p.road < Road::Path && cut(road_width(p.road, shift))) {
+        let cut = |w: i32| w > 0 && w <= 3 && shift >= 3 && !hiking;
+        if self.pieces.iter().any(|p| p.road < Road::Path && cut(look.road(p.road, shift))) {
             self.cover(map, view, q, part::TOWN);
         }
         let town = &self.mask;
@@ -503,7 +542,7 @@ impl Artist {
             }
         };
         for p in self.pieces.iter().filter(|p| p.road < Road::Path) {
-            let w = road_width(p.road, shift);
+            let w = look.road(p.road, shift);
             if cut(w) {
                 let bold = p.road <= Road::Main || p.road == Road::Second && shift < 6;
                 each(self, p, &mut |a, b| c.stroke(a, b, if bold { w + 2 } else { w.max(2) }, false));
@@ -512,7 +551,7 @@ impl Artist {
             }
         }
         for p in self.pieces.iter().filter(|p| p.road < Road::Path) {
-            let w = road_width(p.road, shift);
+            let w = look.road(p.road, shift);
             if cut(w) {
                 let bold = p.road <= Road::Main;
                 each(self, p, &mut |a, b| {
@@ -529,7 +568,7 @@ impl Artist {
             }
         }
         for road in [Road::Service, Road::Street, Road::Second, Road::Main, Road::Motorway] {
-            let w = road_width(road, shift);
+            let w = look.road(road, shift);
             if w < 4 {
                 continue;
             }

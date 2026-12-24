@@ -2,14 +2,14 @@
 
 use std::collections::HashMap;
 
-use atlas_core::canvas::P;
+use atlas_core::canvas::{distance, P};
 use atlas_core::format::*;
 
 use crate::shapes::{area2, cut_line, cut_ring, simplify, simplify_ring};
 use crate::world::{Thing, World};
 
 /// What is where, by part.
-type Parts = [Vec<u8>; 12];
+type Parts = [Vec<u8>; 13];
 
 #[derive(Default)]
 struct Tile {
@@ -42,7 +42,7 @@ impl Tile {
     /// Too much in one place: leave out what one misses least.
     fn thin(&mut self) {
         use part::*;
-        for p in [BUILDING, TOWN, PARK, SAND, PIER, POINT, WOOD, STREAM, RAIL, WATER, ROAD, NAMES] {
+        for p in [BUILDING, HEIGHT, TOWN, PARK, SAND, PIER, POINT, WOOD, STREAM, RAIL, WATER, ROAD, NAMES] {
             if self.parts.iter().map(|p| p.len() + 5).sum::<usize>() <= FULL {
                 return;
             }
@@ -194,8 +194,12 @@ impl Sheet {
         let out = &mut tile.parts[part::POINT as usize];
         out.extend([t.kind as u8, t.rank]);
         out.var(name);
-        out.zig((t.at.0 - min.0) >> q);
-        out.zig((t.at.1 - min.1) >> q);
+        let at = [(t.at.0 - min.0) >> q, (t.at.1 - min.1) >> q];
+        at.iter().for_each(|v| out.zig(*v));
+        if let Some(m) = t.height {
+            let out = &mut tile.parts[part::HEIGHT as usize];
+            at.iter().chain([&m]).for_each(|v| out.zig(*v));
+        }
     }
 }
 
@@ -207,7 +211,7 @@ fn shows(t: &Thing, lo: u8) -> bool {
         3 => {
             t.kind.is_settled()
                 || t.kind.is_nature()
-                || matches!(t.kind, Station | Hospital | Castle | Lighthouse | Windmill | Harbour | FerryPort | Campsite | Viewpoint | Monument)
+                || matches!(t.kind, Station | Hospital | Castle | Lighthouse | Windmill | Harbour | FerryPort | Campsite | Viewpoint | Monument | Spring | Drinking)
         }
         5 => match t.kind {
             City | Town | Village | Hill | Island | Bay | Castle | Lighthouse => true,
@@ -274,10 +278,12 @@ fn tiles(world: &World) -> (Vec<u8>, Vec<Level>) {
             }
         }
         for w in &world.ways {
+            // Long paths are for the map for hiking, from further away.
+            let trail = || w.road == Road::Path && !w.minor && w.beside.is_none() && w.nodes.windows(2).map(|n| distance(world.nodes[n[0] as usize], world.nodes[n[1] as usize])).sum::<i64>() > 400;
             let wanted = match lo {
                 0 => true,
                 3 => w.road != Road::Steps && !w.minor,
-                5 => w.road <= Road::Second || w.road == Road::Ferry,
+                5 => w.road <= Road::Second || w.road == Road::Ferry || trail(),
                 7 => w.road <= Road::Main || w.road == Road::Ferry,
                 _ => w.road <= Road::Main,
             };

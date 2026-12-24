@@ -9,8 +9,9 @@ use precursor_appkit_core::keys::Key;
 
 use crate::canvas::{changes, distance, Canvas, Rect, P};
 use crate::draw::Artist;
-use crate::format::{each_spot, names, part, tile_part, Kind, Mode};
+use crate::format::{each_height, each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
+use crate::look::Look;
 use crate::map::Map;
 use crate::hours::Hours;
 use crate::maps::{Form, Line, Order, Want};
@@ -84,13 +85,14 @@ pub(crate) enum Item {
     Whole,
     Maps,
     Trips,
+    Looks,
     Units,
     Help,
     About,
     Leave,
 }
 
-pub(crate) const MENU: [Item; 13] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Trips, Item::Units, Item::Help, Item::About, Item::Leave];
+pub(crate) const MENU: [Item; 14] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Trips, Item::Looks, Item::Units, Item::Help, Item::About, Item::Leave];
 
 /// Ways to say where one starts.
 pub(crate) const STARTS: [&str; 3] = ["Two streets that cross", "Find a name", "Point to it on the map"];
@@ -123,6 +125,8 @@ pub(crate) enum Page {
     Plan { sel: usize },
     /// How long a round walk should be.
     Round,
+    /// Which way to draw the map, seen on the map itself, and which it was before.
+    Looks { was: Look },
     /// What to call a trip that is kept.
     Name { text: String },
     /// The maps there are. Which one is chosen: the island, then the others, then getting one.
@@ -169,6 +173,7 @@ pub struct Atlas {
     /// Where one looked before a jump.
     back: Vec<(P, u8)>,
     pub(crate) small: bool,
+    pub(crate) look: Look,
     pub(crate) miles: bool,
     pub(crate) mode: Mode,
     pub(crate) here: Option<P>,
@@ -226,6 +231,7 @@ impl Atlas {
             back: Vec::new(),
             small: false,
             miles: false,
+            look: Look::default(),
             mode: Mode::Foot,
             here: None,
             pins: Vec::new(),
@@ -281,6 +287,13 @@ impl Atlas {
         all
     }
 
+    fn set_look(&mut self, look: Look) {
+        if self.look != look {
+            self.look = look;
+            self.version += 1;
+        }
+    }
+
     // Saving.
 
     pub fn to_saved(&self) -> Saved {
@@ -290,6 +303,7 @@ impl Atlas {
             centre: Some(self.centre),
             shift: self.shift,
             miles: self.miles,
+            look: self.look as u8,
             mode: self.mode as u8,
             here: self.here,
             journey: self.trip.as_ref().map(|t| t.journey.clone()),
@@ -312,6 +326,7 @@ impl Atlas {
         let names = [&mut s.map, &mut s.last].into_iter().chain(s.pins.iter_mut().map(|p| &mut p.map)).chain(s.elsewhere.iter_mut().map(|l| &mut l.map)).chain(s.trips.iter_mut().map(|t| &mut t.map));
         names.filter(|n| crate::maps::OLD_ISLANDS.contains(&n.as_str())).for_each(|n| n.clone_from(&now));
         self.miles = s.miles;
+        self.look = Look::from(s.look);
         self.mode = mode(s.mode);
         self.greeted = s.greeted;
         self.pins = s.pins;
@@ -429,6 +444,20 @@ impl Atlas {
             Page::Trips { sel } => self.on_trips(key, sel),
             Page::Plan { sel } => self.on_plan(key, sel),
             Page::Round => self.on_round(key),
+            Page::Looks { was } => {
+                let n = self.look as u8;
+                match key {
+                    Key::Up | Key::Left => self.set_look(Look::from(n.saturating_sub(1))),
+                    Key::Down | Key::Right => self.set_look(Look::from((n + 1).min(Look::ALL.len() as u8 - 1))),
+                    Key::Enter => return Action::Stay,
+                    Key::Backspace => {
+                        self.set_look(was);
+                        return Action::Stay;
+                    }
+                    _ => {}
+                }
+                self.open = Page::Looks { was };
+            }
             Page::Name { text } => self.on_name(key, text),
             Page::Maps { sel } => self.on_maps(key, sel),
             Page::Remove { sel } => self.on_remove(key, sel),
@@ -534,6 +563,7 @@ impl Atlas {
             return (Place { at: p.at, name: self.pin_name(i) }, "a pin of yours".into(), None);
         }
         let mut best: Option<(i64, Kind, P, String)> = None;
+        let mut height = None;
         let (l, level) = self.map.level_for(self.shift);
         let min = self.map.header.min;
         let reach = dots(12, self.shift);
@@ -547,6 +577,12 @@ impl Atlas {
                         let all = names(tile_part(&tile.bytes, part::NAMES));
                         let name = s.name.checked_sub(1).and_then(|n| all.get(n as usize)).copied().unwrap_or("");
                         best = Some((far, s.kind, s.at, name.into()));
+                        height = None;
+                    }
+                });
+                each_height(tile_part(&tile.bytes, part::HEIGHT), tile.origin, level.q, |p, m| {
+                    if best.as_ref().is_some_and(|b| b.1 == Kind::Hill && b.2 == p) {
+                        height = Some(m);
                     }
                 });
             }
@@ -559,7 +595,12 @@ impl Atlas {
         if let Some((_, kind, p, name)) = best {
             let title = if name.is_empty() { capital(kind.name()) } else { name.clone() };
             let line = if name.is_empty() { String::new() } else { kind.name().into() };
-            let town = if kind.is_settled() { "" } else { &town };
+            let line = match height {
+                Some(m) if line.is_empty() => say::height(m, self.miles),
+                Some(m) => format!("{line}, {}", say::height(m, self.miles)),
+                None => line,
+            };
+            let town = if kind.is_settled() || height.is_some() { "" } else { &town };
             return (Place { at: p, name: title }, about(&line, town, near), Some(kind));
         }
         if let (Some(s), Some(e)) = (street, edge) {
@@ -704,6 +745,11 @@ impl Atlas {
                 let place = Place { at: hit.record.at, name };
                 if self.aim == Aim::Look {
                     let line = about(if hit.record.kind == Kind::Street { "" } else { hit.record.kind.name() }, &hit.town, hit.record.near);
+                    // A top says how high it is.
+                    let line = match hit.record.kind {
+                        Kind::Hill => Some(self.under()).filter(|u| u.0.name == place.name).map_or(line, |u| u.1),
+                        _ => line,
+                    };
                     // The one that was looked for, whatever else is close by.
                     let near = crate::near::exactly(&mut self.map, hit.record.kind, hit.record.at, 1);
                     let line = self.with_hours(line, near.as_ref());
@@ -1137,6 +1183,7 @@ impl Atlas {
                     }
                     Item::Maps => self.open_maps(),
                     Item::Trips => self.open = Page::Trips { sel: 0 },
+                    Item::Looks => self.open = Page::Looks { was: self.look },
                     Item::Units => {
                         self.miles = !self.miles;
                         self.open = Page::Menu { sel };
@@ -1157,6 +1204,9 @@ impl Atlas {
     /// light. Later ones go over earlier ones.
     pub fn draw(&mut self, out: impl FnMut(Rect, bool)) {
         self.paint();
+        if self.look == Look::Night {
+            self.page.flip();
+        }
         changes(&self.page, &mut self.shown, core::mem::take(&mut self.fresh), out);
     }
 

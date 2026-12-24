@@ -25,6 +25,11 @@ pub fn distance(dm: u64, miles: bool) -> String {
     if tenths < 100 { format!("{}.{} km", tenths / 10, tenths % 10) } else { format!("{} km", (tenths + 5) / 10) }
 }
 
+/// How high a top is.
+pub fn height(m: i32, miles: bool) -> String {
+    if miles { format!("{} ft", (m as i64 * 10_000 + if m < 0 { -1524 } else { 1524 }) / 3048) } else { format!("{m} m") }
+}
+
 /// A time given in tenths of a second. Never less than a minute.
 pub fn time(tenths: u32) -> String {
     let min = (tenths + 300) / 600;

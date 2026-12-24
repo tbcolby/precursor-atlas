@@ -8,6 +8,7 @@ use crate::atlas::{about, capital, Aim, Atlas, Corner, Do, Item, Page, MENU, STA
 use crate::canvas::{clip_line, distance, isqrt, Canvas, Rect, P};
 use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
 use crate::format::{Kind, Mode, Road};
+use crate::look::Look;
 use crate::route::{self, wind, Route, Turn, WINDS};
 use crate::saved::Journey;
 use crate::say;
@@ -20,7 +21,7 @@ pub(crate) const EDGE: i32 = 12;
 const ROW: i32 = 26;
 pub(crate) const TALL: i32 = 38;
 
-pub(crate) const HELP: [(&str, &[(&str, &str)]); 6] = [
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 7] = [
     ("On the map", &[
         ("Arrows", "move the map"),
         ("+ and -", "nearer and further"),
@@ -32,6 +33,14 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 6] = [
         ("F2", "find"),
         ("F3", "find a way, or see the one you have"),
         ("F4", "leave"),
+    ]),
+    ("How the map looks", &[
+        ("F1", "How the map looks: up and down to try one on, Enter to keep it, Backspace to leave it as it was."),
+        ("Engraved", "all there is: ruled water, towns, houses"),
+        ("Bold", "thick black streets and little else, for bright sun"),
+        ("Night", "white on black on every page"),
+        ("Hiking", "paths in thick dashes, seen from further away. Tops with their height, springs and taps, camp sites."),
+        ("", "Heights, and paths from far away, need a map made by Atlas 0.7 or later."),
     ]),
     ("Finding", &[
         ("lib", "the first letters are enough, nearest first"),
@@ -82,7 +91,7 @@ impl Atlas {
     pub(crate) fn paint(&mut self) {
         let open = core::mem::replace(&mut self.open, Page::Map);
         match &open {
-            Page::Map | Page::Card { .. } | Page::Route | Page::Measure | Page::Note { .. } => self.paint_map(&open),
+            Page::Map | Page::Card { .. } | Page::Route | Page::Measure | Page::Note { .. } | Page::Looks { .. } => self.paint_map(&open),
             Page::Walk => self.paint_walk(),
             _ => {
                 self.page.clear();
@@ -100,6 +109,7 @@ impl Atlas {
             return;
         }
         let mut c = core::mem::replace(&mut self.land, Canvas::new(1, 1));
+        (self.artist.look, self.artist.miles, self.artist.way, self.artist.cross) = (self.look, self.miles, self.trip.is_some(), true);
         self.artist.land(&mut self.map, view, &mut c);
         let mut clear: Vec<Rect> = Vec::new();
         let around = |p: P| Rect::new(p.0 - 9, p.1 - 9, p.0 + 9, p.1 + 9);
@@ -113,9 +123,6 @@ impl Atlas {
         let pins = self.my_pins();
         clear.extend(pins.iter().map(|&i| view.dot(self.pins[i].at)).map(|p| Rect::new(p.0 - 7, p.1 - 17, p.0 + 7, p.1 + 1)));
         clear.extend(self.here.map(|h| around(view.dot(h))));
-        // The cross has to be seen, and would strike out letters: names keep off its arms.
-        let (x, y) = (view.w / 2, view.h / 2);
-        clear.extend([Rect::new(x - 14, y - 2, x + 14, y + 2), Rect::new(x - 2, y - 14, x + 2, y + 14)]);
         clear.retain(|r| r.meets(&view.area()));
         self.placed.clear();
         self.artist.labels(&mut self.map, view, &mut c, &clear, Some(&mut self.placed));
@@ -161,12 +168,13 @@ impl Atlas {
                 }
             }
         }
-        cross(&mut self.page, mid, self.small);
+        cross(&mut self.page, mid, self.small, self.artist.signed);
         self.scale_bar(&view);
         let top = match open {
             Page::Card { place, line, list, sel } => self.paint_card(&place.name, line, list, *sel, place.at),
             Page::Route => self.paint_route(),
             Page::Measure => self.paint_measure(),
+            Page::Looks { .. } => self.paint_looks(),
             Page::Note { text, .. } => {
                 let top = self.panel(96);
                 let c = &mut self.page;
@@ -284,6 +292,19 @@ impl Atlas {
                 PLAIN_TEXT.text(c, EDGE + i as i32 * (room / 4 + 2), top + 62 + row as i32 * 16, k);
             }
         }
+        top
+    }
+
+    fn paint_looks(&mut self) -> i32 {
+        let top = self.panel(38 + Look::ALL.len() as i32 * 36);
+        let c = &mut self.page;
+        for (i, l) in Look::ALL.iter().enumerate() {
+            let y = top + 11 + i as i32 * 36;
+            chosen(c, Rect::new(4, y, c.w - 5, y + 33), *l == self.look);
+            TITLE.text(c, EDGE + 6, y + 4, l.name());
+            PLAIN_TEXT.text(c, EDGE + 6, y + 20, l.about());
+        }
+        foot(c, &["Up Down look", "Enter keep it", "Backspace as it was"]);
         top
     }
 
@@ -436,6 +457,7 @@ impl Atlas {
                         Item::Whole => ("See the whole map", ""),
                         Item::Maps => ("Maps: open another, or get one", ""),
                         Item::Trips => ("Trips: stops, round walks", ""),
+                        Item::Looks => ("How the map looks", self.look.name()),
                         Item::Units if miles => ("Distances in kilometres", ""),
                         Item::Units => ("Distances in miles", ""),
                         Item::Help => ("Keys", ""),
@@ -443,7 +465,7 @@ impl Atlas {
                         Item::Leave => ("Leave", "F4"),
                     };
                     let c = &mut self.page;
-                    let y = 36 + i as i32 * 32;
+                    let y = 34 + i as i32 * 32;
                     chosen(c, Rect::new(4, y, c.w - 5, y + 28), i == *sel);
                     TITLE.text(c, EDGE + 14, y + 7, text);
                     PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 10, key);
@@ -710,15 +732,18 @@ pub(crate) fn more(c: &mut Canvas, from: usize, rows: usize, n: usize, top: i32,
     }
 }
 
-fn cross(c: &mut Canvas, (x, y): P, small: bool) {
+fn cross(c: &mut Canvas, (x, y): P, small: bool, round_sign: bool) {
+    let from = if round_sign { 7 } else { 5 };
     for (wide, on) in [(1, false), (0, true)] {
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let (a, b) = ((x + dx * 5, y + dy * 5), (x + dx * 13, y + dy * 13));
+            let (a, b) = ((x + dx * from, y + dy * from), (x + dx * 13, y + dy * 13));
             c.fill(Rect::new(a.0.min(b.0) - wide, a.1.min(b.1) - wide, a.0.max(b.0) + wide, a.1.max(b.1) + wide), on);
         }
     }
-    c.fill(Rect::new(x - 1, y - 1, x + 1, y + 1), false);
-    c.dot(x, y, true);
+    if !round_sign {
+        c.fill(Rect::new(x - 1, y - 1, x + 1, y + 1), false);
+        c.dot(x, y, true);
+    }
     if small {
         // A frame at the size of a small step.
         c.frame(Rect::new(x - 17, y - 17, x + 17, y + 17), false);

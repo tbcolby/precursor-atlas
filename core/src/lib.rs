@@ -14,6 +14,7 @@ pub mod geo;
 pub mod gpx;
 pub mod hours;
 pub mod label;
+pub mod look;
 pub mod map;
 pub mod maps;
 pub mod near;

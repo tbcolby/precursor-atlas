@@ -58,6 +58,8 @@ pub mod part {
     pub const RAIL: u8 = 9;
     pub const POINT: u8 = 10;
     pub const PIER: u8 = 11;
+    /// How high the hills among the points are. From 0.7 on.
+    pub const HEIGHT: u8 = 12;
 }
 
 /// How big and important a road is.
@@ -549,6 +551,14 @@ pub fn each_spot(data: &[u8], origin: P, q: u8, mut f: impl FnMut(Spot)) {
         let (Some(rank), Some(name), Some(x), Some(y)) = (t.u8(), t.var(), t.zig(), t.zig()) else { return };
         let at = (origin.0.wrapping_add(x.wrapping_shl(q as u32)), origin.1.wrapping_add(y.wrapping_shl(q as u32)));
         f(Spot { kind: Kind::from(kind), rank, name, at });
+    }
+}
+
+/// Tops and their height in metres. Each stands exactly where a point does.
+pub fn each_height(data: &[u8], origin: P, q: u8, mut f: impl FnMut(P, i32)) {
+    let mut t = Take::new(data);
+    while let (Some(x), Some(y), Some(m)) = (t.zig(), t.zig(), t.zig()) {
+        f((origin.0.wrapping_add(x.wrapping_shl(q as u32)), origin.1.wrapping_add(y.wrapping_shl(q as u32))), m);
     }
 }
 

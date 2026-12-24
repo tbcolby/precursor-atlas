@@ -25,7 +25,7 @@ Positions are two `i32`. On the invented islands a unit is half a metre. On a ma
 | 10 | Places | What people look for, a second time, by what it is good for. Empty in maps from before 0.5 |
 | 11 | Hours | When a place is open |
 
-A **tile** is a list of parts: names, water, wood, park, sand, town, building, road, stream, rail, point, pier. Each is a kind byte, a length and data; points are steps from the one before, rounded to what can be seen at that level. Areas are cut at the edge of the tile. Unknown parts are passed over, so new ones can be added.
+A **tile** is a list of parts: names, water, wood, park, sand, town, building, road, stream, rail, point, pier, height. Each is a kind byte, a length and data; points are steps from the one before, rounded to what can be seen at that level. Areas are cut at the edge of the tile. Unknown parts are passed over, so new ones can be added. Height came with 0.7: place and metres above the sea for each top among the points that has one, at the very same place as its point. Since then paths of more than 200 m are also in the level for zoom 5 and 6, which only the look for hiking draws.
 
 **Finding a word**: a search by halves in the root, then one page. The root of a town fits in one 4 KB read, so a word that few names have takes two.
 
@@ -39,8 +39,8 @@ A **tile** is a list of parts: names, water, wood, park, sand, town, building, r
 
 | Map | Streets | File | Tiles | Names | Roads |
 |---|---|---|---|---|---|
-| Isle of Orlock, in the app | 673 | 351 KB | 158 KB | 45 KB | 141 KB |
-| Great Quern, for tests | 10,328 | 4.9 MB | 2.0 MB | 0.6 MB | 2.3 MB |
+| Isle of Orlock, in the app | 673 | 354 KB | 161 KB | 45 KB | 141 KB |
+| Great Quern, for tests | 10,328 | 5.2 MB | 2.2 MB | 0.6 MB | 2.3 MB |
 
 ## Where a map lives on the device
 

@@ -4,10 +4,13 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use atlas_core::atlas::Atlas;
 use atlas_core::canvas::{distance, Canvas, Rect};
 use atlas_core::draw::Artist;
 use atlas_core::format::Kind;
+use atlas_core::look::Look;
 use atlas_core::map::Map;
+use atlas_core::say;
 use atlas_core::search::{find, house, nearly, record, words};
 use atlas_core::view::View;
 
@@ -125,6 +128,9 @@ fn names_never_touch() {
         let near = d.pick(&big.world.nodes);
         let view = View { centre: (near.0 + d.upto(400) as i32 - 200, near.1 + d.upto(400) as i32 - 200), shift: (round % 10) as u8, w, h };
         let mut placed = Vec::new();
+        artist.look = Look::ALL[round / 10 % 4];
+        artist.cross = round % 3 == 0;
+        artist.way = round % 80 >= 40;
         artist.land(&mut map, &view, &mut c);
         let before = c.clone();
         artist.labels(&mut map, &view, &mut c, &[], Some(&mut placed));
@@ -151,6 +157,40 @@ fn names_never_touch() {
     println!("{names} names in 1000 views, {most} at most in one");
 }
 
+/// Every top on the map for hiking says its own height, in metres or feet, and so does
+/// the line under the cross. On the other maps no height is written.
+#[test]
+fn tops_say_their_height() {
+    let world = atlas_bake::island::make(&atlas_bake::island::Plan::small());
+    let bytes = Box::leak(atlas_bake::build::build(&world).0.into_boxed_slice());
+    let mut a = Atlas::new(WIDE, 503, Some(common::open(bytes)));
+    let hills: Vec<_> = world.things.iter().filter(|t| t.kind == Kind::Hill).collect();
+    let (mut views, mut shown) = (0, 0);
+    for look in Look::ALL {
+        for miles in [false, true] {
+            let said: Vec<String> = hills.iter().map(|t| format!("{} {}", t.name, say::height(t.height.unwrap(), miles)).trim().to_string()).collect();
+            for h in &hills {
+                for shift in [1, 4, 6] {
+                    let mut s = a.to_saved();
+                    (s.centre, s.shift, s.miles, s.look, s.greeted) = (Some(h.at), shift, miles, look as u8, true);
+                    a.load(s).unwrap();
+                    a.draw(|_, _| {});
+                    let unit = if miles { " ft" } else { " m" };
+                    for p in a.names_shown() {
+                        let text = p.text.replace('\u{a0}', " ");
+                        if text.strip_suffix(unit).is_some_and(|t| t.ends_with(|c: char| c.is_ascii_digit())) {
+                            assert!(look == Look::Hiking && said.contains(&text), "{text} is no top, or this is no map for hiking");
+                            shown += 1;
+                        }
+                    }
+                    views += (look == Look::Hiking) as usize;
+                }
+            }
+        }
+    }
+    assert!(shown > views, "{shown} heights in {views} views");
+}
+
 /// Reads that fail, or a file with wrong bytes in it, give less on the screen and nothing worse.
 #[test]
 fn damage_is_survived() {
@@ -170,6 +210,7 @@ fn damage_is_survived() {
         let at = |d: &mut atlas_bake::names::Dice, m: &Map| (m.header.min.0 + d.upto((m.header.max.0 - m.header.min.0) as usize) as i32, m.header.min.1 + d.upto((m.header.max.1 - m.header.min.1) as usize) as i32);
         for shift in 0..10 {
             let view = View { centre: at(&mut d, &map), shift, w: WIDE, h: 480 };
+            artist.look = Look::ALL[d.upto(4)];
             artist.land(&mut map, &view, &mut c);
             artist.labels(&mut map, &view, &mut c, &[], None);
         }

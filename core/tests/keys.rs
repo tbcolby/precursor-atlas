@@ -72,6 +72,11 @@ fn any_keys_at_all() {
             press_all(&mut a, &[Key::Down; 8]);
             a.on_key(Key::Enter);
         }
+        if seed % 3 == 2 {
+            let mut s = a.to_saved();
+            (s.look, s.greeted) = (d.upto(5) as u8, true);
+            a.load(s).unwrap();
+        }
         for n in 0..250 {
             if a.on_key(key(&mut d)) == Action::Leave {
                 a.repaint();
@@ -156,7 +161,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json"), include_str!("saves/0.7.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -172,6 +177,7 @@ fn old_and_strange_saves() {
     }
     assert_eq!(s.elsewhere.len(), old.matches("elsewhere").count());
     assert_eq!((s.shift, s.miles, s.mode, s.here, s.pins.len()), (4, true, 1, Some((13000, 17000)), 2));
+    assert_eq!(s.look, if old.contains("look") { 3 } else { 0 });
     assert_eq!(s.journey.unwrap().step, 2);
     // A map that isn't here now, because its compartment is closed, stays the one that was chosen.
     assert_eq!(s.last, if old.contains("last") { "0badcafe".into() } else { id.clone() });
@@ -557,4 +563,47 @@ fn choosing_getting_and_deleting_maps() {
     // The address is remembered, the code isn't.
     let saved = serde_json::to_string(&a.to_saved()).unwrap();
     assert!(saved.contains("192.168.1.20") && !saved.contains("ABCD") && !saved.contains("12345"));
+}
+
+/// Each look is another picture of the same place, Backspace takes it back, Enter keeps
+/// it, and night is dark on every page.
+#[test]
+fn four_looks() {
+    let ink = |a: &Atlas| (0..HIGH).map(|y| (0..WIDE).filter(|x| a.picture().get(*x, y)).count() as i32).sum::<i32>();
+    let looks = |a: &mut Atlas| {
+        a.on_key(Key::F(1));
+        press_all(a, &[Key::Down; 9]);
+        a.on_key(Key::Enter);
+    };
+    let mut a = app();
+    let plain = a.picture().clone();
+    looks(&mut a);
+    let mut seen = Vec::new();
+    for look in 0..4 {
+        assert_eq!(a.to_saved().look, look);
+        a.draw(|_, _| {});
+        assert!(!seen.contains(a.picture()));
+        seen.push(a.picture().clone());
+        a.on_key(Key::Down);
+    }
+    // The list has an end, and doesn't go round.
+    assert_eq!(a.to_saved().look, 3);
+    a.on_key(Key::Backspace);
+    a.draw(|_, _| {});
+    assert!(a.to_saved().look == 0 && *a.picture() == plain);
+    looks(&mut a);
+    press_all(&mut a, &[Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(a.to_saved().look, 2);
+    let all = WIDE * HIGH;
+    for keys in [&[][..], &[Key::F(1)], &[Key::F(2)], &[Key::F(3)], &[Key::F(1), Key::Down, Key::Enter]] {
+        press_all(&mut a, &[Key::Backspace; 4]);
+        press_all(&mut a, keys);
+        a.draw(|_, _| {});
+        assert!(ink(&a) > all * 7 / 10, "{keys:?} is light: {} of {all}", ink(&a));
+    }
+    // One that a later release may add.
+    let mut s = a.to_saved();
+    s.look = 77;
+    a.load(s).unwrap();
+    assert_eq!(a.to_saved().look, 0);
 }

@@ -101,6 +101,8 @@ pub struct Saved {
     pub centre: Option<P>,
     pub shift: u8,
     pub miles: bool,
+    /// How the map is drawn: 0 engraved, 1 bold, 2 night, 3 hiking.
+    pub look: u8,
     /// 0 on foot, 1 by bike, 2 by car.
     pub mode: u8,
     pub here: Option<P>,

@@ -1,5 +1,14 @@
 # What's new
 
+## 0.7.0: Four ways to look at it
+
+- F1, How the map looks. Up and down try each one on the map itself, Enter keeps it, Backspace leaves it as it was.
+- **Engraved** is the map as it was. **Bold** is for bright sun: thick black streets with their names in white, and little else. **Night** is white on black on every page, with thin lines. **Hiking** shows paths in thick dashes, from further away than the others do, and tops with their height, springs, taps and camp sites before shops.
+- The line under the cross says how high a top is, in metres or feet.
+- The sign and the name of a place you looked for no longer vanish under the cross.
+- Heights come from OpenStreetMap where someone wrote them down. One that could mean two things, like "1,352" without a unit, is left out.
+- Get your maps again for heights and for paths from far away. Maps made before 0.7 open as before and have all four looks.
+
 ## 0.6.0: Trips
 
 - F1, Trips, Several stops: up to ten places, put in the best order and walked in one go, there and back or to the last. Enter on any place of the map adds it as a stop. At each stop the page for walking says so.

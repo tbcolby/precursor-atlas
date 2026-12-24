@@ -7,6 +7,7 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 ## What it does
 
 - **A map worth looking at.** Water is ruled in fine lines that crowd at the shore, woods are little trees, towns are hatched with the streets cut out of them, buildings are solid. Ten steps of zoom, from single houses to the whole island.
+- **Four looks**: engraved; bold, for bright sun; night, white on black on every page; hiking, with paths, tops and their height, springs and taps first. You try them on the map itself.
 - **Names that don't touch.** Towns first, then the busiest streets, along the street they belong to. Where there's no room, a name is left out.
 - **Find**: type a few letters. The nearest comes first, one wrong letter is forgiven, two words work in any order, and `library` or `pub` finds what a place is. `14 mill lane` finds a house; if that number isn't on the map you get the place between its neighbours, marked "about there".
 - **What's near**: water, toilets, something to eat, groceries, chemists, doctors, stations, money, benches. The nearest first, with "open till 18:00" where the map knows the hours. O leaves only what is open, left and right ask about another hour. If nobody knows the hours, it says that.
@@ -44,6 +45,8 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 | | left | The corner before |
 | | `T`, F3 | Turns, lost |
 | Maps | Enter, `D` | Open, delete |
+| How the map looks | up, down | Try the next one on |
+| | Enter, Backspace | Keep it, leave it as it was |
 | Measuring | Enter, Backspace | Add a point, take it back |
 
 ## Storage

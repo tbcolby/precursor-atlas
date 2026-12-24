@@ -119,6 +119,25 @@ fn access(t: &Tags, usual: u8) -> u8 {
     may
 }
 
+/// Metres above the sea. People write "412", "412.5 m", "1,352 ft" and "1352'".
+fn height(t: &Tags) -> Option<i32> {
+    let s = tag(t, "ele").trim();
+    // In feet a comma stands before thousands, in metres before tenths. "1,352" could be either.
+    let feet = s.ends_with("ft") || s.ends_with('\'');
+    if !feet && s.split_once(',').is_some_and(|(_, r)| r.len() > 2) {
+        return None;
+    }
+    let s = s.replace(',', if feet { "" } else { "." });
+    let end = s.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(s.len());
+    let n: f64 = s[..end].parse().ok()?;
+    let m = match s[end..].trim() {
+        "" | "m" => n,
+        "ft" | "'" => n * 0.3048,
+        _ => return None,
+    };
+    (-500.0..9000.0).contains(&m).then_some(m.round() as i32)
+}
+
 fn thing(t: &Tags) -> Option<(Kind, u8)> {
     use Kind::*;
     if gone(t) {
@@ -187,7 +206,7 @@ fn thing(t: &Tags) -> Option<(Kind, u8)> {
         (_, _, "water_tap", ..) if tag(t, "drinking_water") == "yes" && open => (Drinking, 20),
         (_, _, _, "spring", ..) if tag(t, "drinking_water") == "yes" => (Drinking, 20),
         (_, _, _, "spring", ..) => (Spring, 15),
-        (_, _, _, "peak" | "hill", ..) => (Hill, 3),
+        (_, _, _, "peak" | "hill" | "volcano", ..) => (Hill, 3),
         (_, _, _, "bay", ..) => (Bay, 60),
         (.., "castle", _) => (Castle, 60),
         (.., "monument" | "memorial", _) => (Monument, 20),
@@ -675,7 +694,7 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
         if let Some((kind, rank)) = thing(t).filter(|_| raw.frame.holds(at)) {
             let name = called(t);
             if !name.is_empty() || kind == Kind::Hill || !kind.is_settled() && !kind.is_nature() {
-                world.things.push(Thing { kind, rank, name, at, town: None, hours: tag(t, "opening_hours").trim().to_string() });
+                world.things.push(Thing { kind, rank, name, at, town: None, hours: tag(t, "opening_hours").trim().to_string(), height: height(t).filter(|_| kind == Kind::Hill) });
             }
         }
     };
@@ -690,7 +709,7 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
         if !name.is_empty() && size > 4000 {
             let rank = ((size as f64).sqrt() / 40.0).clamp(1.0, 255.0) as u8;
             let at = middle(&rings[0]);
-            world.things.push(Thing { kind, rank, name, at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None, hours: String::new() });
+            world.things.push(Thing { kind, rank, name, at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None, hours: String::new(), height: None });
         }
         world.areas.push(Area { part, rings });
     };

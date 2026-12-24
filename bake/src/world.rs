@@ -49,6 +49,8 @@ pub struct Thing {
     pub town: Option<usize>,
     /// When it is open, in OpenStreetMap's way of writing.
     pub hours: String,
+    /// Metres above the sea, of a hill.
+    pub height: Option<i32>,
 }
 
 /// A house and the way it stands on.

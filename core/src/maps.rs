@@ -100,7 +100,7 @@ pub(crate) fn island() -> Header { Header::read(ORLOCK).expect("the map in the a
 
 /// The island as it was in 0.1 to 0.4. Its streets haven't moved since, so what was
 /// kept of it belongs to the one there is now.
-pub(crate) const OLD_ISLANDS: [&str; 1] = ["f09f5d54"];
+pub(crate) const OLD_ISLANDS: [&str; 2] = ["f09f5d54", "ee9c9230"];
 
 pub(crate) fn island_id() -> String { format!("{:08x}", island().id) }
 

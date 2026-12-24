@@ -63,6 +63,15 @@ fn under_300_kb() {
     for z in 0..10 {
         go(&mut a, &format!("zoom {z}, there and back"), &[Key::Char('-'), Key::Left, Key::Down, Key::Right]);
     }
+    for look in 1..4 {
+        let mut s = a.to_saved();
+        s.look = look;
+        a.load(s).unwrap();
+        go(&mut a, &format!("look {look}, in and out"), &[[Key::Char('+'); 10], [Key::Char('-'); 10]].concat());
+    }
+    let mut s = a.to_saved();
+    s.look = 0;
+    a.load(s).unwrap();
     go(&mut a, "nearest", &[Key::Char('+'); 10]);
     go(&mut a, "typing a name", &text("saint".into()));
     go(&mut a, "a wrong letter", &text("x".into()));

@@ -198,6 +198,16 @@ impl Canvas {
 
     pub fn clear(&mut self) { self.bits.fill(0); }
 
+    /// Dark for light and light for dark.
+    pub fn flip(&mut self) {
+        self.bits.iter_mut().for_each(|b| *b = !*b);
+        // Nothing beyond the right edge.
+        if self.w % 32 != 0 {
+            let (last, m) = (self.stride - 1, (1u32 << (self.w % 32)) - 1);
+            (0..self.h).for_each(|y| self.row_mut(y)[last] &= m);
+        }
+    }
+
     pub fn row(&self, y: i32) -> &[u32] { &self.bits[y as usize * self.stride..][..self.stride] }
 
     pub fn row_mut(&mut self, y: i32) -> &mut [u32] { &mut self.bits[y as usize * self.stride..][..self.stride] }

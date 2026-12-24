@@ -1143,7 +1143,7 @@ fn comforts(plan: &Plan, s: &Draft, things: &mut Vec<Thing>, units: &dyn Fn(Pt) 
                     Kind::Grocer => format!("{} {}", d.pick(&["Larder", "Green Basket", "Pantry", "Barrow", "Good Turnip"]), d.pick(&["Stores", "Food Hall", "Grocery", "Market", "and Sons"])),
                     _ => String::new(),
                 };
-                things.push(Thing { kind, rank: match kind { Kind::Grocer => 30, Kind::Drinking => 20, Kind::Bench => 1, _ => 12 }, name, at: units(at), town: Some(t), hours: String::new() });
+                things.push(Thing { kind, rank: match kind { Kind::Grocer => 30, Kind::Drinking => 20, Kind::Bench => 1, _ => 12 }, name, at: units(at), town: Some(t), hours: String::new(), height: None });
             }
         }
     }
@@ -1197,7 +1197,7 @@ pub fn make(plan: &Plan) -> World {
         // Towns come first, so that a town's number is its thing's number.
         assert_eq!(things.len(), i);
         let rank = ((t.streets as f64).ln() * 32.0) as u8;
-        things.push(Thing { kind: t.kind, rank, name: t.name.clone(), at: units(t.at), town: None, hours: String::new() });
+        things.push(Thing { kind: t.kind, rank, name: t.name.clone(), at: units(t.at), town: None, hours: String::new(), height: None });
     }
     s.country();
 
@@ -1236,7 +1236,7 @@ pub fn make(plan: &Plan) -> World {
                 }
             }
             stops.push(spot);
-            things.push(Thing { kind: Kind::Station, rank: 60, name: format!("{} Station", t.name), at: units(spot), town: Some(i), hours: String::new() });
+            things.push(Thing { kind: Kind::Station, rank: 60, name: format!("{} Station", t.name), at: units(spot), town: Some(i), hours: String::new(), height: None });
             last = Some(spot);
         }
     }
@@ -1322,7 +1322,7 @@ pub fn make(plan: &Plan) -> World {
         areas.push(Area { part: part::PARK, rings: vec![ring(shape)] });
         let town = s.towns[*t].name.clone();
         let name = s.namer.thing(&mut s.d, Kind::Park, &town);
-        things.push(Thing { kind: Kind::Park, rank: (r / 10.0) as u8, name, at: units(*at), town: Some(*t), hours: String::new() });
+        things.push(Thing { kind: Kind::Park, rank: (r / 10.0) as u8, name, at: units(*at), town: Some(*t), hours: String::new(), height: None });
         if *r > 140.0 {
             let pond = blob(&mut s.d, add(*at, (r * 0.26, r * 0.2)), r * 0.19, 14);
             areas.push(Area { part: part::WATER, rings: vec![ring(&pond)] });
@@ -1387,13 +1387,13 @@ pub fn make(plan: &Plan) -> World {
             areas.push(Area { part: part::PIER, rings: vec![ring(&boxed(add(p, mul(out, long / 2.0 - 8.0)), out, long + 16.0, wide))] });
             if done.is_empty() {
                 heads.push(head);
-                things.push(Thing { kind: Kind::FerryPort, rank: 40, name: format!("{} Ferry", s.towns[*t].name), at: units(tip), town: Some(*t), hours: String::new() });
+                things.push(Thing { kind: Kind::FerryPort, rank: 40, name: format!("{} Ferry", s.towns[*t].name), at: units(tip), town: Some(*t), hours: String::new(), height: None });
             }
             done.push(p);
         }
         if *grand && !done.is_empty() {
             let p = done[0];
-            things.push(Thing { kind: Kind::Harbour, rank: 60, name: format!("{} Harbour", s.towns[*t].name), at: units(add(p, mul(unit(sub(p, at)), 260.0))), town: Some(*t), hours: String::new() });
+            things.push(Thing { kind: Kind::Harbour, rank: 60, name: format!("{} Harbour", s.towns[*t].name), at: units(add(p, mul(unit(sub(p, at)), 260.0))), town: Some(*t), hours: String::new(), height: None });
         }
     }
     // Ferries keep to the water.
@@ -1445,7 +1445,14 @@ pub fn make(plan: &Plan) -> World {
             tops.push(p);
         }
         let rank = 1 + (h > top * 0.45) as u8 + (h > top * 0.7) as u8;
-        things.push(Thing { kind: Kind::Hill, rank, name, at: units(p), town: None, hours: String::new() });
+        things.push(Thing { kind: Kind::Hill, rank, name, at: units(p), town: None, hours: String::new(), height: Some((h * 0.3) as i32 + (p.0 + p.1).abs() as i32 % 41) });
+    }
+    // Water comes out below some of them.
+    for (p, _) in hills.iter().skip(1).step_by(3) {
+        let at = add(*p, (230.0, 170.0));
+        if g.land(at) && !g.cell_of(at).is_some_and(|i| g.lake[i]) {
+            things.push(Thing { kind: Kind::Spring, rank: 15, name: String::new(), at: units(at), town: None, hours: String::new(), height: None });
+        }
     }
     for p in tops {
         // From the top down to the nearest road.
@@ -1607,7 +1614,7 @@ pub fn make(plan: &Plan) -> World {
         let town = s.towns[t].name.clone();
         let name = s.namer.thing(&mut s.d, kind, &town);
         let rank = match kind { Kind::Hospital | Kind::TownHall => 60, Kind::Library | Kind::Museum | Kind::Theatre | Kind::Church | Kind::Market => 40, _ => 20 };
-        things.push(Thing { kind, rank, name, at: units(at), town: Some(t), hours: String::new() });
+        things.push(Thing { kind, rank, name, at: units(at), town: Some(t), hours: String::new(), height: None });
     }
 
     // Where a town is, seen from afar: near enough to its streets.
@@ -1650,7 +1657,7 @@ pub fn make(plan: &Plan) -> World {
         let mid = middle(r);
         if area > 350_000.0 && inside(mid, r) {
             let name = s.namer.thing(&mut s.d, Kind::Wood, "");
-            things.push(Thing { kind: Kind::Wood, rank: (area.sqrt() / 20.0).min(255.0) as u8, name, at: units(mid), town: None, hours: String::new() });
+            things.push(Thing { kind: Kind::Wood, rank: (area.sqrt() / 20.0).min(255.0) as u8, name, at: units(mid), town: None, hours: String::new(), height: None });
         }
     }
     areas.extend(group(woods.iter().map(|r| ring(r)).collect(), part::WOOD));
@@ -1678,7 +1685,7 @@ pub fn make(plan: &Plan) -> World {
         }
         areas.push(Area { part: part::SAND, rings: vec![ring(&shape)] });
         let name = s.namer.thing(&mut s.d, Kind::Beach, "");
-        things.push(Thing { kind: Kind::Beach, rank: 34, name, at: units(mid), town: None, hours: String::new() });
+        things.push(Thing { kind: Kind::Beach, rank: 34, name, at: units(mid), town: None, hours: String::new(), height: None });
         beaches.push(mid);
     }
 
@@ -1702,13 +1709,13 @@ pub fn make(plan: &Plan) -> World {
     for (_, p) in bays {
         if kept.len() < 7 && kept.iter().all(|k| dist(*k, p) > plan.wide / 6.0) {
             let name = s.namer.thing(&mut s.d, Kind::Bay, "");
-            things.push(Thing { kind: Kind::Bay, rank: 70, name, at: units(p), town: None, hours: String::new() });
+            things.push(Thing { kind: Kind::Bay, rank: 70, name, at: units(p), town: None, hours: String::new(), height: None });
             kept.push(p);
         }
     }
     for (name, at, shape, r) in &water.lakes {
         areas.push(Area { part: part::WATER, rings: vec![ring(shape)] });
-        things.push(Thing { kind: Kind::Water, rank: (r / 7.0).min(255.0) as u8, name: name.clone(), at: units(*at), town: None, hours: String::new() });
+        things.push(Thing { kind: Kind::Water, rank: (r / 7.0).min(255.0) as u8, name: name.clone(), at: units(*at), town: None, hours: String::new(), height: None });
     }
     for (name, p, wide) in &water.rivers {
         for k in (0..p.len() - 1).step_by(12) {
@@ -1717,7 +1724,7 @@ pub fn make(plan: &Plan) -> World {
             lines.push(Line { part: part::STREAM, wide: w as u8, name: name.clone(), points: ring(&p[k..=end]) });
         }
         if !name.is_empty() {
-            things.push(Thing { kind: Kind::River, rank: 0, name: name.clone(), at: units(p[p.len() / 3]), town: None, hours: String::new() });
+            things.push(Thing { kind: Kind::River, rank: 0, name: name.clone(), at: units(p[p.len() / 3]), town: None, hours: String::new(), height: None });
         }
     }
     // Odds and ends of the country.
@@ -1743,7 +1750,7 @@ pub fn make(plan: &Plan) -> World {
     }
     for (kind, p) in lone {
         let name = s.namer.thing(&mut s.d, kind, "");
-        things.push(Thing { kind, rank: 50, name, at: units(p), town: None, hours: String::new() });
+        things.push(Thing { kind, rank: 50, name, at: units(p), town: None, hours: String::new(), height: None });
     }
 
     comforts(plan, &s, &mut things, &units);

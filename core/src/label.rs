@@ -9,10 +9,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::canvas::{Canvas, Rect, P};
-use crate::draw::{road_width, Artist};
+use crate::draw::Artist;
 use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
-use crate::format::{each_spot, names, part, tile_part, Kind, Road, Spot};
+use crate::format::{each_height, each_spot, names, part, tile_part, Kind, Road, Spot};
+use crate::look::Look;
 use crate::map::Map;
+use crate::say;
 use crate::signs;
 use crate::view::View;
 
@@ -42,6 +44,8 @@ struct Job {
     order: u32,
     tile: u16,
     spot: Spot,
+    /// Metres, of a hill.
+    height: Option<i32>,
 }
 
 /// "Lantern Street" becomes "Lantern St" where there's no room.
@@ -90,20 +94,45 @@ impl Artist {
         let area = Rect::new(v.x0.max(a.0 + 2), v.y0.max(a.1 + 2), v.x1.min(b.0 - 3), v.y1.min(b.1 - 3));
         let q = map.level_for(view.shift).1.q;
         let mut jobs: Vec<Job> = Vec::new();
+        let hiking = self.look == Look::Hiking;
+        let mut heights: Vec<(P, i32)> = Vec::new();
         for i in 0..self.tiles.len() {
             let (l, col, r) = self.tiles[i];
             let Some(tile) = map.tile(l, col, r) else { continue };
             let seen = view.area().grow(120);
+            heights.clear();
+            if hiking {
+                each_height(tile_part(&tile.bytes, part::HEIGHT), tile.origin, q, |at, m| heights.push((at, m)));
+            }
             each_spot(tile_part(&tile.bytes, part::POINT), tile.origin, q, |spot| {
                 if seen.has(view.dot(spot.at)) {
-                    if let Some(order) = order(&spot, view.shift) {
-                        jobs.push(Job { order, tile: i as u16, spot });
+                    let height = heights.iter().find(|h| spot.kind == Kind::Hill && h.0 == spot.at).map(|h| h.1);
+                    let order = if hiking { order_outdoors(&spot, view.shift, height) } else { order(&spot, view.shift) };
+                    if let Some(order) = order {
+                        jobs.push(Job { order, tile: i as u16, spot, height });
                     }
                 }
             });
         }
         // Equal ones by place, so that the choice is the same wherever one looks from.
         jobs.sort_unstable_by_key(|j| (j.order, j.spot.at));
+        self.signed = false;
+        if self.cross {
+            let (x, y) = (view.w / 2, view.h / 2);
+            // A sign right under the cross stays, for it is what someone looks at.
+            let near = |j: &Job| {
+                let p = view.dot(j.spot.at);
+                (p.0 - x).abs().max((p.1 - y).abs()) <= 3 && !j.spot.kind.is_settled() && (!j.spot.kind.is_nature() || hiking && j.spot.kind == Kind::Hill)
+            };
+            if let Some(i) = jobs.iter().position(near) {
+                let j = jobs.remove(i);
+                self.spots(map, view, c, &[j], &area, &mut tell);
+                self.signed = true;
+            }
+            // The cross would strike out letters: names keep off its arms.
+            self.taken.fill(Rect::new(x - 14, y - 2, x + 14, y + 2), true);
+            self.taken.fill(Rect::new(x - 2, y - 14, x + 2, y + 14), true);
+        }
         let streets = jobs.partition_point(|j| j.order < 1000);
         let (first, rest) = jobs.split_at(streets);
         self.spots(map, view, c, first, &area, &mut tell);
@@ -117,14 +146,20 @@ impl Artist {
             let Some(tile) = map.tile(l, col, r) else { continue };
             let all = names(tile_part(&tile.bytes, part::NAMES));
             let name = if j.spot.name > 0 { all.get(j.spot.name as usize - 1).copied().unwrap_or("") } else { "" };
-            self.spot(view, c, &j.spot, name, area, tell);
+            let name = match j.height {
+                Some(m) if name.is_empty() => say::height(m, self.miles),
+                Some(m) => alloc::format!("{name} {}", say::height(m, self.miles).replace(' ', "\u{a0}")),
+                None => name.into(),
+            };
+            self.spot(view, c, &j.spot, &name, area, tell);
         }
     }
 
     fn spot(&mut self, view: &View, c: &mut Canvas, s: &Spot, name: &str, area: &Rect, tell: &mut Option<&mut Vec<Placed>>) {
         let (x, y) = view.dot(s.at);
         let shift = view.shift;
-        let signed = !s.kind.is_settled() && !s.kind.is_nature();
+        let peak = s.kind == Kind::Hill && self.look == Look::Hiking;
+        let signed = !s.kind.is_settled() && !s.kind.is_nature() || peak;
         let style = style(s, shift);
         let mut boxes: Vec<Rect> = Vec::new();
         if signed {
@@ -135,13 +170,13 @@ impl Artist {
             // Room for the sign, its corners taken off.
             c.fill(Rect::new(sign.x0 + 1, sign.y0, sign.x1 - 1, sign.y1), false);
             c.fill(Rect::new(sign.x0, sign.y0 + 1, sign.x1, sign.y1 - 1), false);
-            for (i, &row) in signs::for_kind(s.kind).iter().enumerate() {
+            for (i, &row) in if peak { &signs::PEAK } else { signs::for_kind(s.kind) }.iter().enumerate() {
                 c.put_bits(x - 4, y - 4 + i as i32, row as u32, true);
             }
             if let Some(t) = tell {
                 t.push(Placed { text: String::new(), boxes: alloc::vec![sign] });
             }
-            if shift > 1 && !(shift == 2 && s.rank >= 40) {
+            if shift > 1 && !(shift == 2 && s.rank >= 40) && !peak {
                 return;
             }
         }
@@ -153,11 +188,13 @@ impl Artist {
         let (rise, tall) = (style.rise() - style.capital(), style.height() + 1);
         let high = style.capital() + (lines.len() as i32 - 1) * tall;
         // From the point, and how the lines are set: -1 to the left of it, 0 in the middle, 1 to the right.
-        let gap = if signed { 9 } else { 6 };
+        // Beside the cross too, if that is on it.
+        let crossed = self.cross && (x - view.w / 2).abs().max((y - view.h / 2).abs()) <= 3;
+        let gap = if signed && crossed { 20 } else if signed { 9 } else { 6 };
         let beside = [(gap, -high / 2, 1), (-gap, -high / 2, -1), (0, gap, 0), (0, -gap - high, 0)];
         let around = [(0, -high / 2, 0), (0, -high - 9, 0), (0, 9, 0), (0, -high - 22, 0), (0, 22, 0), (30, -high / 2, 0), (-30, -high / 2, 0)];
         let hill = [(0, 5, 0), (0, 9, 0), (18, -high / 2, 1), (-18, -high / 2, -1)];
-        let places: &[(i32, i32, i32)] = if s.kind == Kind::Hill {
+        let places: &[(i32, i32, i32)] = if s.kind == Kind::Hill && !peak {
             &hill
         } else if signed || dotted {
             &beside
@@ -241,7 +278,7 @@ impl Artist {
                 }
                 // Places along it, from the middle outwards.
                 let line: Vec<P> = self.piece(&p).iter().map(|d| (d.0 as i32, d.1 as i32)).collect();
-                let width = road_width(p.road, view.shift);
+                let width = self.look.road(p.road, view.shift);
                 let mut spots: Vec<i32> = (0..=(-long - w) / 12).map(|k| k * 12).collect();
                 let mid = (-long - w) / 2;
                 spots.sort_by_key(|s| (s - mid).abs());
@@ -272,15 +309,17 @@ impl Artist {
                         continue;
                     }
                     // On the hatching of a town a rim isn't enough.
-                    if (3..=5).contains(&view.shift) {
+                    if self.look == Look::Engraved && (3..=5).contains(&view.shift) {
                         boxes.iter().take(letters.len()).for_each(|b| c.fill(b.grow(1), false));
                     }
                     // First the rim of all, so that it doesn't cut into a neighbour.
-                    for l in &letters {
+                    // Inside a solid street they are light, and need no rim.
+                    let dark = !self.look.solid() || self.way || width < style.capital() + 3;
+                    for l in letters.iter().filter(|_| dark) {
                         if l.turned { style.halo_up(c, l.x, l.y, l.c) } else { style.halo(c, l.x, l.y - up, l.c) }
                     }
                     for l in &letters {
-                        if l.turned { style.letter_up(c, l.x, l.y, l.c, true) } else { style.letter(c, l.x, l.y - up, l.c, true) }
+                        if l.turned { style.letter_up(c, l.x, l.y, l.c, dark) } else { style.letter(c, l.x, l.y - up, l.c, dark) }
                     }
                     done.push((key, (at.x, at.y)));
                     if let Some(t) = tell {
@@ -332,6 +371,23 @@ fn order(s: &Spot, shift: u8) -> Option<u32> {
         _ if shift == 2 && s.rank >= 40 => 1000 + big,
         _ if shift <= 3 && s.rank >= 50 => 1000 + big,
         _ => return None,
+    })
+}
+
+/// The same for someone on foot far from town: tops, water and shelter first, shops last.
+fn order_outdoors(s: &Spot, shift: u8, height: Option<i32>) -> Option<u32> {
+    use Kind::*;
+    Some(match s.kind {
+        Hill if shift >= 9 || shift >= 7 && s.rank < 3 || shift >= 5 && s.rank < 2 => return None,
+        Hill => 400 - height.unwrap_or(0).clamp(0, 9000) as u32 / 100 - s.rank as u32,
+        Drinking | Spring if shift <= 4 => 410,
+        Campsite if shift <= 4 => 420,
+        Viewpoint | Castle | Monument if shift <= 3 => 430,
+        Toilets if shift <= 2 => 440,
+        Wood | Park if shift <= 5 && (s.rank as u32 * 40) >> shift >= 50 => 450,
+        Station | BusStop | Hospital if shift <= 2 => 560,
+        k if shift > 0 && !k.is_settled() && !k.is_nature() && s.rank < 40 => return None,
+        _ => return order(s, shift),
     })
 }
 
