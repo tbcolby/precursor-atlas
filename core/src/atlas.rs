@@ -12,6 +12,7 @@ use crate::country::ways;
 use crate::draw::Artist;
 use crate::format::{each_height, each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
+use crate::keepup::{leg, Tally};
 use crate::look::Look;
 use crate::map::Map;
 use crate::hours::Hours;
@@ -192,6 +193,13 @@ pub struct Atlas {
     /// What that comes to on this map.
     pub(crate) miles: bool,
     pub(crate) twelve: bool,
+    /// Millimeters of a step, 0 for the usual. Whether to count them, whether something here
+    /// can, and whether they are on the way.
+    pub(crate) stride: u32,
+    pub(crate) count: bool,
+    pub(crate) sensor: bool,
+    pub(crate) under_way: bool,
+    pub(crate) tally: Tally,
     pub(crate) mode: Mode,
     pub(crate) here: Option<P>,
     pub(crate) pins: Vec<Pin>,
@@ -259,6 +267,11 @@ impl Atlas {
             miles: false,
             twelve: false,
             look: Look::default(),
+            stride: 0,
+            count: true,
+            sensor: true,
+            under_way: false,
+            tally: Tally::default(),
             mode: Mode::Foot,
             here: None,
             pins: Vec::new(),
@@ -332,7 +345,8 @@ impl Atlas {
     fn on_settings(&mut self, key: Key, mut sel: usize) {
         match key {
             Key::Up => sel = sel.saturating_sub(1),
-            Key::Down => sel = (sel + 1).min(self.units.len() - 1),
+            Key::Down => sel = (sel + 1).min(self.units.len()),
+            Key::Right | Key::Enter | Key::Left if sel == self.units.len() => self.count ^= true,
             Key::Right | Key::Enter => self.units[sel] = (self.units[sel] + 1) % 3,
             Key::Left => self.units[sel] = (self.units[sel] + 2) % 3,
             Key::Backspace => return,
@@ -360,6 +374,8 @@ impl Atlas {
             miles: self.units[0] == 1,
             units: self.units[0],
             clock: self.units[1],
+            stride: self.stride,
+            no_steps: !self.count,
             look: self.look as u8,
             mode: self.mode as u8,
             here: self.here,
@@ -384,6 +400,8 @@ impl Atlas {
         names.filter(|n| crate::maps::OLD_ISLANDS.contains(&n.as_str())).for_each(|n| n.clone_from(&now));
         self.units = [if s.units == 0 && s.miles { 1 } else { s.units }, s.clock].map(|u| if u > 2 { 0 } else { u });
         self.settle_units();
+        self.count = !s.no_steps;
+        self.stride = if (350..=1_500).contains(&s.stride) { s.stride } else { 0 };
         self.look = Look::from(s.look);
         self.mode = mode(s.mode);
         self.greeted = s.greeted;
@@ -420,10 +438,11 @@ impl Atlas {
         self.here = l.here;
         self.plan = Plan { places: l.plan.into_iter().take(MOST_STOPS).collect(), home: l.home, own_order: false };
         if let Some(j) = sound(l.journey) {
-            let step = j.step;
+            let (step, along) = (j.step, j.along);
             if self.travel(j).is_ok() {
                 if let Some(t) = &mut self.trip {
                     t.journey.step = step.min(t.route.steps.len() as u32 - 1);
+                    t.journey.along = along.min(leg(&t.route, t.journey.step));
                 }
             }
         }
@@ -957,7 +976,10 @@ impl Atlas {
     /// Work out a way and show it.
     pub(crate) fn go(&mut self, journey: Journey, walk: bool) {
         match self.travel(journey) {
-            Ok(()) if walk => self.open = Page::Walk,
+            Ok(()) if walk => {
+                self.under_way = true;
+                self.open = Page::Walk;
+            }
             Ok(()) => {
                 self.fit();
                 self.open = Page::Route;
@@ -972,11 +994,12 @@ impl Atlas {
         let old = self.trip.take().map(|t| (t.journey, t.route.mode));
         let done = self.set_out(journey);
         if let (Err(_), Some((j, m))) = (&done, old) {
-            let (now, step) = (self.mode, j.step);
+            let (now, step, along) = (self.mode, j.step, j.along);
             self.mode = m;
             if self.set_out(j).is_ok() {
                 if let Some(t) = &mut self.trip {
                     t.journey.step = step.min(t.route.steps.len() as u32 - 1);
+                    t.journey.along = along.min(leg(&t.route, t.journey.step));
                 }
             }
             self.mode = now;
@@ -1002,7 +1025,9 @@ impl Atlas {
         } else {
             drawn(&self.map, &journey)
         };
-        self.trip = Some(Trip { journey: Journey { step: 0, ..journey }, route, ends });
+        self.trip = Some(Trip { journey: Journey { step: 0, along: 0, ..journey }, route, ends });
+        self.tally = Tally::default();
+        self.under_way = false;
         self.corner = None;
         self.version += 1;
         Ok(())
@@ -1035,7 +1060,10 @@ impl Atlas {
     fn on_route(&mut self, key: Key) {
         self.open = Page::Route;
         match key {
-            Key::Enter => self.open = Page::Walk,
+            Key::Enter => {
+                self.under_way = true;
+                self.open = Page::Walk;
+            }
             Key::Backspace => self.open = Page::Map,
             Key::Char('t' | 'T') => {
                 let step = self.trip.as_ref().map_or(0, |t| t.journey.step as usize);
@@ -1082,6 +1110,7 @@ impl Atlas {
     }
 
     fn end_trip(&mut self) {
+        self.under_way = false;
         self.trip = None;
         self.corner = None;
         self.version += 1;
@@ -1097,8 +1126,13 @@ impl Atlas {
             Key::Left => sel = sel.saturating_sub(8),
             Key::Right => sel = (sel + 8).min(last),
             Key::Enter => {
-                t.journey.step = sel as u32;
+                if t.journey.step != sel as u32 {
+                    t.journey.step = sel as u32;
+                    self.tally = Tally::default();
+                    self.back_to_corner();
+                }
                 self.open = Page::Walk;
+                self.under_way = true;
                 return;
             }
             Key::Backspace => {
@@ -1111,12 +1145,17 @@ impl Atlas {
     }
 
     fn on_walk(&mut self, key: Key) {
+        if matches!(key, Key::Enter | Key::Right) {
+            self.at_corner();
+        }
         let Some(t) = &mut self.trip else { return };
         self.open = Page::Walk;
         let last = t.route.steps.len() as u32 - 1;
         let step = t.journey.step.min(last);
         match key {
-            Key::Enter | Key::Right | Key::Down => {
+            Key::Up => self.nudge(true),
+            Key::Down => self.nudge(false),
+            Key::Enter | Key::Right => {
                 let at = t.route.steps[step as usize].at;
                 self.version += 1;
                 self.here = Some(at);
@@ -1126,11 +1165,12 @@ impl Atlas {
                     self.jump(at, 1);
                     self.word = format!("You are at {name}");
                 } else {
-                    t.journey.step = step + 1;
+                    (t.journey.step, t.journey.along) = (step + 1, 0);
                 }
             }
-            Key::Left | Key::Up => {
+            Key::Left => {
                 t.journey.step = step.saturating_sub(1);
+                self.back_to_corner();
                 self.version += 1;
             }
             Key::Backspace => {

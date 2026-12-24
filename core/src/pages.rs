@@ -8,6 +8,7 @@ use crate::atlas::{about, capital, Aim, Atlas, Corner, Do, Item, Page, MENU, STA
 use crate::canvas::{clip_line, distance, isqrt, Canvas, Rect, P};
 use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
 use crate::format::{Kind, Mode, Road};
+use crate::keepup;
 use crate::look::Look;
 use crate::route::{self, wind, Route, Turn, WINDS};
 use crate::saved::Journey;
@@ -21,7 +22,7 @@ pub(crate) const EDGE: i32 = 12;
 const ROW: i32 = 26;
 pub(crate) const TALL: i32 = 38;
 
-pub(crate) const HELP: [(&str, &[(&str, &str)]); 8] = [
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 9] = [
     ("On the map", &[
         ("Arrows", "move the map"),
         ("+ and -", "nearer and further"),
@@ -76,6 +77,14 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 8] = [
         ("S", "keep the way and give it a name"),
         ("G", "give it to your computer as a GPX file"),
         ("", "The map can't tell where you are. It knows only what you say."),
+    ]),
+    ("Keeping up with you", &[
+        ("", "Say Enter when you start to walk. On foot, the motion sensor feels your steps, and Atlas counts down to the next corner."),
+        ("Enter", "at a corner. It puts everything right, and Atlas learns how long your steps are."),
+        ("Up Down", "a little further along, or not so far"),
+        ("Left", "not past that corner yet. It waits there for your Enter."),
+        ("F3", "off the way: say where you are, and it starts again from there"),
+        ("", "Steps say how far, not where: it takes it that you follow the way. In Settings you can turn it off. Counting keeps your Precursor awake while you are on a way, so clear the way when you're done (F3, C)."),
     ]),
     ("Trips", &[
         ("F1, Trips", "several stops, a loop walk, and the trips you kept"),
@@ -336,6 +345,11 @@ impl Atlas {
                 1 => "6 pm, everywhere".into(),
                 _ => "18:00, everywhere".into(),
             }),
+            ("Count my steps on the way", match (self.sensor, self.count) {
+                (false, _) => "There is no motion sensor here".into(),
+                (_, false) => "No".into(),
+                _ => format!("Yes. One is about {}", say::step(self.step_length(), self.miles)),
+            }),
         ];
         let c = &mut self.page;
         let mut y = 40;
@@ -345,7 +359,7 @@ impl Atlas {
             PLAIN_TEXT.text(c, EDGE + 6, y + 23, now);
             y += 44;
         }
-        PLAIN_TEXT.wrap(c, EDGE, y + 8, c.w - 2 * EDGE, 3, "\"There\" is the place of the map that is open. Each map can be another country.");
+        PLAIN_TEXT.wrap(c, EDGE, y + 8, c.w - 2 * EDGE, 6, if sel < 2 { "\"There\" is the place of the map that is open. Each map can be another country." } else { "While you walk a way on foot, the motion sensor feels your steps and Atlas moves you along. How long a step is, it learns each time you say that you are at a corner. That is all it keeps of them." });
         foot(c, &["Left Right change", "Up Down line", "Backspace the map"]);
     }
 
@@ -425,16 +439,19 @@ impl Atlas {
         let name = s.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
         let (what, onto) = words(&t.journey, s, &name);
         let left: u64 = t.route.steps[i..].iter().map(|s| s.length as u64).sum();
+        let left = left + (keepup::leg(&t.route, i as u32) as u64).saturating_sub(t.journey.along as u64) * (i > 0) as u64;
         let time = (t.route.cost as u64 * left / t.route.length.max(1) as u64) as u32;
         let miles = self.miles;
         let then = t.route.steps.get(i + 1).map(|n| {
             let name = n.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
             (n.turn, words(&t.journey, n, &name))
         });
+        let (far, done) = self.how_far(&t.route, &t.journey);
+        let me = (t.journey.along > 0 && i > 0).then(|| keepup::point(&t.route, i as u32, t.journey.along));
         let c = &mut self.page;
         let (w, h) = (c.w, c.h);
         if let Some(k) = &self.corner {
-            corner_picture(c, Rect::new(0, 24, w - 1, 206), k, s.at, s.came, &t.route, s.mark as usize);
+            corner_picture(c, Rect::new(0, 24, w - 1, 206), k, s.at, s.came, &t.route, s.mark as usize, me);
         }
         // Roads run out of the picture: cut them off above and below.
         c.fill(Rect::new(0, 0, w - 1, 23), false);
@@ -444,6 +461,15 @@ impl Atlas {
         PLAIN_TEXT.text_right(c, w - EDGE, 7, &rest);
         c.fill(Rect::new(0, 22, w - 1, 23), true);
         c.fill(Rect::new(0, 207, w - 1, 208), true);
+        if !far.is_empty() {
+            // How far it is, and a bar that grows until one is there.
+            let r = Rect::new(-1, 184, BOLD.width(&far) + 2 * EDGE, 207);
+            c.fill(r, false);
+            c.fill(Rect::new(0, r.y0, r.x1, r.y0), true);
+            c.fill(Rect::new(r.x1, r.y0, r.x1, r.y1), true);
+            BOLD.text(c, EDGE, r.y0 + 7, &far);
+            c.fill(Rect::new(0, 207, (w * done as i32 / 1000).max(1) - 1, 213), true);
+        }
         // The turn in large letters.
         let mut y = 222;
         arrow(c, (34, y + 24), 22, s.turn);
@@ -471,7 +497,9 @@ impl Atlas {
                 TITLE.text(c, 56, base + 28, &TITLE.fit(&to, w - 56 - EDGE));
             }
         }
-        foot(c, &["Enter I'm at the corner", "Left back", "T turns", "F3 lost"]);
+        foot(c, &["Enter I'm at the corner", "Up Down more or less far", "F3 lost"]);
+        // Over the picture: the words below are needed.
+        self.say_word_above(76);
     }
 
     // Pages of text.
@@ -918,7 +946,8 @@ fn arrow(c: &mut Canvas, at: P, r: i32, turn: Turn) {
 }
 
 /// The streets at a corner as one sees them coming, straight ahead at the top.
-fn corner_picture(c: &mut Canvas, r: Rect, k: &Corner, at: P, came: P, way: &Route, mark: usize) {
+#[allow(clippy::too_many_arguments)]
+fn corner_picture(c: &mut Canvas, r: Rect, k: &Corner, at: P, came: P, way: &Route, mark: usize, me: Option<P>) {
     let long = isqrt((came.0 as i64 * came.0 as i64 + came.1 as i64 * came.1 as i64) as u64).max(1) as i64;
     let mid = ((r.x0 + r.x1) / 2, r.y0 + (r.y1 - r.y0) * 6 / 10);
     // `came` turned to point up. Units become dots at four to three.
@@ -996,5 +1025,8 @@ fn corner_picture(c: &mut Canvas, r: Rect, k: &Corner, at: P, came: P, way: &Rou
         } else {
             flag(c, to(at));
         }
+    }
+    if let Some(p) = me.map(to).filter(|p| r.grow(-18).has(*p)) {
+        you(c, p);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "atlas-bake"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 description = "Makes map files for Atlas: from OpenStreetMap data, or an invented island"
 license = "Apache-2.0"

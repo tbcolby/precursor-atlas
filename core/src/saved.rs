@@ -37,8 +37,9 @@ pub struct Pin {
 pub struct Journey {
     pub from: Place,
     pub to: Place,
-    /// The corner one is walking to.
+    /// The corner one is walking to, and how many decimeters one has come from the one before.
     pub step: u32,
+    pub along: u32,
     /// Between the two, in order. One without a name isn't a stop: it only says
     /// which way to go.
     pub stops: Vec<Place>,
@@ -106,6 +107,9 @@ pub struct Saved {
     pub units: u8,
     /// 0 as people do there, 1 to 12, 2 to 24.
     pub clock: u8,
+    /// Millimeters of a step, 0 as long as nobody has walked, and whether not to count them.
+    pub stride: u32,
+    pub no_steps: bool,
     /// How the map is drawn: 0 engraved, 1 bold, 2 night, 3 hiking.
     pub look: u8,
     /// 0 on foot, 1 by bike, 2 by car.

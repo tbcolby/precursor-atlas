@@ -90,6 +90,12 @@ fn main() {
                 app.draw(|_, _| {});
                 continue;
             }
+            // "~200" is so many steps.
+            text if text.starts_with('~') => {
+                app.stepped(text[1..].parse().expect("not a number of steps"));
+                app.draw(|_, _| {});
+                continue;
+            }
             text => {
                 for c in text.chars() {
                     app.on_key(Key::Char(c));

@@ -83,6 +83,10 @@ fn any_keys_at_all() {
             a.load(s).unwrap();
         }
         for n in 0..250 {
+            if d.upto(4) == 0 {
+                let most = [20, 2000][d.upto(2)];
+                a.stepped(d.upto(most) as u32);
+            }
             if a.on_key(key(&mut d)) == Action::Leave {
                 a.repaint();
             }
@@ -233,7 +237,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json"), include_str!("saves/0.7.json"), include_str!("saves/0.8.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json"), include_str!("saves/0.7.json"), include_str!("saves/0.8.json"), include_str!("saves/0.9.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -250,7 +254,8 @@ fn old_and_strange_saves() {
     assert_eq!(s.elsewhere.len(), old.matches("elsewhere").count());
     assert_eq!((s.shift, s.miles, s.mode, s.here, s.pins.len()), (4, true, 1, Some((13000, 17000)), 2));
     assert_eq!(s.look, if old.contains("look") { 3 } else { 0 });
-    assert_eq!(s.journey.unwrap().step, 2);
+    let j = s.journey.unwrap();
+    assert_eq!((j.step, j.along, s.stride, s.no_steps), if old.contains("stride") { (2, 45, 681, true) } else { (2, 0, 0, false) });
     // A map that isn't here now, because its compartment is closed, stays the one that was chosen.
     assert_eq!(s.last, if old.contains("last") { "0badcafe".into() } else { id.clone() });
     // A pin of another map isn't lost.

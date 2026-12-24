@@ -1,5 +1,14 @@
 # What's new
 
+## 0.9.0: Keeps up with you
+
+- On foot, the motion sensor feels your steps. The page for walking counts down to the next corner, a mark comes nearer in the picture, and the map shows where you are along the way.
+- When your steps say that you are past a corner, it goes on to the next one and tells you. Left takes it back, and then it waits for your Enter.
+- Enter at a corner puts everything right, as before. Atlas learns from it how long your steps are.
+- Up and down move the mark a little along the way or back, by hand. That works by bike, by car and in the browser too.
+- Settings turns the counting off. Only the length of a step is kept.
+- How long the stretch to a corner is now stands in its picture, with or without a sensor. On this page up and down used to do the same as left and right.
+
 ## 0.8.0: Buses and trains without a signal
 
 - F1, Buses and trains: the stops around the cross and their lines. Enter shows what leaves next, and Enter again where it goes and when it gets there. Left and right ask about another hour.

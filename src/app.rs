@@ -18,6 +18,8 @@ use precursor_appkit::store::Store;
 use crate::disk::Disk;
 #[cfg(not(target_family = "wasm"))]
 use crate::far::Far;
+#[cfg(not(target_family = "wasm"))]
+use crate::feet::{self, Feet};
 /// A web page keeps maps only while it is open.
 #[cfg(target_family = "wasm")]
 use atlas_core::shelf::Loose as Disk;
@@ -48,6 +50,9 @@ pub struct App {
     /// The call to a computer.
     #[cfg(not(target_family = "wasm"))]
     far: Option<Far>,
+    /// Whoever counts the steps.
+    #[cfg(not(target_family = "wasm"))]
+    feet: Option<Feet>,
 }
 
 impl App {
@@ -69,6 +74,8 @@ impl App {
             clock: llio::LocalTime::new(),
             #[cfg(not(target_family = "wasm"))]
             far: None,
+            #[cfg(not(target_family = "wasm"))]
+            feet: None,
         };
         app.reload();
         app.draw();
@@ -122,6 +129,10 @@ impl App {
             }
         }
         self.last_saved = self.atlas.to_saved();
+        // A web page doesn't feel how it is carried.
+        #[cfg(target_family = "wasm")]
+        self.atlas.no_sensor();
+        self.mind_the_feet();
     }
 
     /// A map from storage, and whether it was ever checked.
@@ -276,7 +287,32 @@ impl App {
         if let Some(order) = self.atlas.order() {
             self.follow(order);
         }
+        self.mind_the_feet();
         action
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn attach_feet(&mut self, feet: Feet) { self.feet = Some(feet); }
+
+    /// Count while that says something, and not a moment longer: it keeps the device awake.
+    fn mind_the_feet(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(f) = &mut self.feet {
+            f.count(self.atlas.counts());
+        }
+    }
+
+    /// They took so many steps. True if there is something to draw.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn stepped(&mut self, steps: usize) -> bool {
+        let draw = if steps == feet::NONE {
+            self.atlas.no_sensor();
+            true
+        } else {
+            self.atlas.stepped(steps as u32)
+        };
+        self.mind_the_feet();
+        draw
     }
 
     /// `None` until someone has set the time.

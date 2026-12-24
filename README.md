@@ -15,7 +15,8 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 - **Buses and trains**, on maps that have a timetable: what leaves next from a stop, where it goes, and a way there with up to two changes and the walks between. No signal is needed. The times are the plan; Atlas can't know what is late, and it says when a timetable has run out.
 - **Trips**: up to ten stops in the best order, walked in one go. A loop walk of the length you say, and N for another. Trips can be kept, and walks go in and out as GPX files.
 - **Walking**: the next turn in large letters, with a picture of the corner as you see it coming. Enter at each corner.
-- **Where am I?** The map can't tell: Precursor has no satellite receiver. You say so, most easily by the names of two streets that cross. Lost on the way? F3, two streets, and the way starts from there.
+- **It keeps up**: on foot the motion sensor feels your steps. The distance to the corner counts down, the map shows where you are on the way, and past a corner it goes on to the next. Enter at a corner puts it right and teaches it the length of your steps.
+- **Where am I?** The map can't tell: Precursor has no satellite receiver. Steps say how far you came along a way, not where you are. You say so, most easily by the names of two streets that cross. Lost on the way? F3, two streets, and the way starts from there.
 - **Your own maps**: type a zip code and some miles, and `atlas-send` on your computer fetches that place, makes the map and sends it over. Change between maps on the page Maps.
 - **Pins** with a note, up to 200. **Measuring**: lengths, and the area inside three points or more. 
 - **Miles and feet** on maps of the United States and the United Kingdom, kilometers elsewhere, and 6 pm or 18:00 as people there write it. Settings changes both.
@@ -48,7 +49,8 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 | | left and right | Move a stop up or down the list |
 | A loop walk | left and right, `M`, Enter | Its length, on foot or by bike, find one |
 | Walking | Enter or right | I'm at the corner: next turn |
-| | left | The corner before |
+| | left | The corner before, or not past this one yet |
+| | up, down | A little further along the way, or back |
 | | `T`, F3 | Turns, lost |
 | Maps | Enter, `D` | Open, delete |
 | How the map looks | up, down | Try the next one on |
@@ -134,6 +136,9 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - In the emulator, from typing a zip code to looking at the map: 1, 5 and 20 MB, and the last one deleted again. The computer's part was played by a second program in the same emulator, with a made-up map, so no real network was crossed. For 20 MB Xous's network service had to be mended first: as it is, its time limits don't work while nothing comes in, and calling again a program on the same device hangs. Atlas gives up on such a call after a minute.
 - Buses and trains: 650 questions, each answered as well as by trying every trip of three days one by one, and each ride is a real one with time for the change. The timetables have the awkward things of real ones in them: trips past midnight, trips that overtake others, days off, stops where nobody may get on, a stop without a time.
 - The battery gives out at 30 different steps of storing a map, with what wasn't settled gone, cut short or turned to noise. A map that says it was checked is right to the byte every time, and the copy goes on to its end.
+- 400 made-up walks of three minutes, slow and fast, limping and swaying, with the sensor askew: 0.5% of the steps wrong on average, 3.5% at worst. Lying still, being turned over: none counted; an hour of shaking as in a car: about 60. **No recording of a real walk was at hand.**
+- Walks along a way with steps from 55 to 95 cm, where only every second or third corner is confirmed: it learns their length to within 14%.
+- In the emulator, with a made-up walk in place of the sensor: it counted 50 seconds of walking to within 2 m, went back to a corner when told, and moved the mark on the map.
 - Random keys on every page, damaged maps, storage that stops answering, damaged and future saves.
 
 On a computer a step of the map takes about 15 million instructions and some 4,000 rectangles, from which we guess half a second on the device. That is a guess until someone tries it.
@@ -144,6 +149,8 @@ On a computer a step of the map takes about 15 million instructions and some 4,0
 - For a large map the storage of Xous stops about every 7 MB to ask about free space. Someone has to answer, and to name every secret basis. Atlas goes on by itself after that.
 - Zip codes are those of the United States.
 - A page in a browser can't call a computer; there, maps come from the page's own button.
+- Steps are counted by what walking should feel like, and nobody has carried this on a real Precursor. Held in the hand it should do; in a pocket or a bag it may not. Between two corners an error grows, and it can't tell that you took another street. If only one foot can be felt, it learns a step twice as long, up to 1.5 m.
+- Counting reads the sensor 20 times a second, which takes power and keeps the processor from resting. It happens only on foot, between starting a way and clearing it, also while another app is in front. If the device goes to sleep, steps are lost: press Enter at the next corner.
 - Times are guesses from the kind of road. No hills, no traffic. On foot and by bike, quiet streets count as a little shorter than busy ones, so the way isn't always the shortest.
 - Buses and trains: only what an agency publishes, and only as planned. At most two changes and stops within 1,300 m (0.8 miles) of each end. A change needs two minutes beside the walk. Up to 5,000 stops on a map. Looking for a ride reads up to 2 MB from storage in a dense city, so it can take a few seconds or more on a device.
 - Whether a map is in the United States or the United Kingdom is told from a rough outline. Within a few kilometers of a border it can be wrong; Settings puts it right.

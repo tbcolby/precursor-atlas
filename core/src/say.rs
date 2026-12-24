@@ -25,6 +25,28 @@ pub fn distance(dm: u64, miles: bool) -> String {
     if tenths < 100 { format!("{}.{} km", tenths / 10, tenths % 10) } else { format!("{} km", (tenths + 5) / 10) }
 }
 
+/// The same for something that is only known roughly.
+pub fn roughly(dm: u64, miles: bool) -> String {
+    let unit = match (miles, dm) {
+        (true, 0..914) => 30.48,
+        (true, _) => 152.4,
+        (false, 0..1000) => 100.0,
+        (false, _) => 500.0,
+    };
+    let n = (dm as f64 / unit + 0.5) as u64;
+    distance((n.max(1) as f64 * unit) as u64, miles)
+}
+
+/// How long a step is, given in millimeters.
+pub fn step(mm: u32, miles: bool) -> String {
+    if miles {
+        let inches = (mm * 10 + 127) / 254;
+        format!("{} ft {} in", inches / 12, inches % 12)
+    } else {
+        format!("{} cm", (mm + 5) / 10)
+    }
+}
+
 /// How high a top is.
 pub fn height(m: i32, miles: bool) -> String {
     if miles { format!("{} ft", (m as i64 * 10_000 + if m < 0 { -1524 } else { 1524 }) / 3048) } else { format!("{m} m") }

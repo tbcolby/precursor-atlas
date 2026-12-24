@@ -8,6 +8,8 @@ mod app;
 mod disk;
 #[cfg(not(target_family = "wasm"))]
 mod far;
+#[cfg(not(target_family = "wasm"))]
+mod feet;
 mod file;
 
 use num_traits::{FromPrimitive, ToPrimitive};
@@ -26,6 +28,8 @@ pub(crate) enum AppOp {
     Tick,
     /// News from the call to a computer.
     Far,
+    /// So many steps were felt.
+    Steps,
     Quit,
 }
 
@@ -57,6 +61,7 @@ fn main() -> ! {
     let mut app = app::App::new(reg.screen, store);
     app.attach_pump(pump::Pump::spawn(xous::connect(sid).unwrap(), AppOp::Tick.to_usize().unwrap(), app::PAUSE_MS));
     app.attach_far(far::Far::new(xous::connect(sid).unwrap(), AppOp::Far.to_usize().unwrap()));
+    app.attach_feet(feet::Feet::new(xous::connect(sid).unwrap(), AppOp::Steps.to_usize().unwrap()));
     let mut foreground = true;
 
     loop {
@@ -109,6 +114,11 @@ fn main() -> ! {
                     app.draw();
                 }
             }
+            Some(AppOp::Steps) => xous::msg_scalar_unpack!(msg, steps, _, _, _, {
+                if app.stepped(steps) && foreground {
+                    app.draw();
+                }
+            }),
             Some(AppOp::Quit) => break,
             None => log::warn!("unknown opcode {:?}", msg.body.id()),
         }
