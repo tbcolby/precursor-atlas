@@ -88,6 +88,7 @@ pub fn turn(t: Turn, road: Road, name: &str) -> (String, String) {
         Turn::SharpRight => format!("Turn sharp right {word}"),
         Turn::Back => "Turn round, along".into(),
         Turn::Ring(n) => format!("Roundabout: {} exit {word}", nth(n)),
+        Turn::Stop(_) => return ("A stop".into(), String::new()),
         Turn::End => return ("You are there".into(), String::new()),
     };
     (what, onto)

@@ -365,6 +365,7 @@ pub fn build(world: &World) -> (Vec<u8>, Sizes) {
         title: world.title.clone(),
         credit: world.credit.clone(),
         note: world.note.clone(),
+        corner: world.corner,
         ..Default::default()
     };
     let mut body = Vec::new();

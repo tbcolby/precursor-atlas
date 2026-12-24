@@ -1,6 +1,6 @@
 [package]
 name = "atlas-core"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Pure logic for Atlas: no Xous dependencies, unit-tested on the host"
 license = "Apache-2.0"

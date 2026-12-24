@@ -1,11 +1,14 @@
 //! What is handed over, and what is being made, while the Precursor asks.
 
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use atlas_core::gpx;
 use atlas_core::shelf::Card;
-use atlas_link::{card, serve::Desk, Answer};
+use atlas_link::{card, serve::Desk, Answer, LONGEST_WALK};
 
 use crate::place::{make, miles, Place};
 use crate::web::Web;
@@ -26,10 +29,39 @@ pub struct Counter {
     web: Arc<Web>,
     say: Arc<dyn Fn(&str) + Send + Sync>,
     maker: Arc<Mutex<Option<JoinHandle<()>>>>,
+    walk: Option<String>,
+    /// Where walks from the Precursor are kept.
+    folder: PathBuf,
+}
+
+/// A name for a file out of a name for a walk, which may be anything.
+fn file_name(name: &str) -> String {
+    let plain: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { ' ' }).collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect::<String>();
+    if words.is_empty() { "walk".into() } else { words }
 }
 
 impl Counter {
-    pub fn new(web: Web, say: impl Fn(&str) + Send + Sync + 'static) -> Self { Self { now: Arc::default(), web: Arc::new(web), say: Arc::new(say), maker: Arc::default() } }
+    pub fn new(web: Web, say: impl Fn(&str) + Send + Sync + 'static) -> Self { Self { now: Arc::default(), web: Arc::new(web), say: Arc::new(say), maker: Arc::default(), walk: None, folder: ".".into() } }
+
+    pub fn folder(self, folder: PathBuf) -> Self { Self { folder, ..self } }
+
+    /// Offer a GPX file, thinner if it is long. Gives the name of the walk.
+    pub fn offer_walk(&mut self, text: &str) -> Result<String, String> {
+        let mut t = gpx::read(text)?;
+        let mut most = 2000;
+        let mut out = text.to_string();
+        while out.len() > LONGEST_WALK {
+            most = most * 3 / 4;
+            t.thin(most, 40);
+            out = gpx::write(&t);
+            if most < 10 {
+                return Err("This GPX file is too long.".into());
+            }
+        }
+        self.walk = Some(out);
+        Ok(t.name)
+    }
 
     /// Offer a finished map.
     pub fn offer(&self, map: Vec<u8>) -> Result<Card, String> {
@@ -83,6 +115,36 @@ impl Desk for Counter {
             Now::Ready(c, m) if c.id == id => m.get(at as usize..(at as usize).checked_add(len as usize)?).map(<[u8]>::to_vec),
             _ => None,
         }
+    }
+
+    fn walk(&mut self) -> Answer {
+        match &self.walk {
+            Some(w) => Answer::Walk(w.clone()),
+            None => Answer::No("Your computer has no walk to offer. Start atlas-send with a GPX file.".into()),
+        }
+    }
+
+    fn keep(&mut self, name: &str, text: &str) -> Answer {
+        if let Err(why) = gpx::read(text) {
+            return Answer::No(why.into());
+        }
+        let name = file_name(name);
+        // Nothing that is there already is written over.
+        for n in 1..1000 {
+            let file = if n == 1 { format!("{name}.gpx") } else { format!("{name} {n}.gpx") };
+            match std::fs::File::options().write(true).create_new(true).open(self.folder.join(&file)) {
+                Ok(mut f) => {
+                    if let Err(e) = f.write_all(text.as_bytes()) {
+                        return Answer::No(format!("Your computer couldn't write it: {e}"));
+                    }
+                    (self.say)(&format!("A walk came from the Precursor. It is in {file}."));
+                    return Answer::Kept(file);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Answer::No(format!("Your computer couldn't write it: {e}")),
+            }
+        }
+        Answer::No("Your computer has too many walks of that name.".into())
     }
 
     fn make(&mut self, place: &str, quarter_miles: u32) -> Answer {

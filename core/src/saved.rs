@@ -12,6 +12,7 @@ use crate::format::Mode;
 pub const VERSION: u32 = 2;
 pub const MOST_PINS: usize = 200;
 pub const MOST_LEFT: usize = 30;
+pub const MOST_TRIPS: usize = 20;
 pub const LONGEST_NOTE: usize = 60;
 
 /// A place someone chose, and what they saw there.
@@ -38,7 +39,42 @@ pub struct Journey {
     pub to: Place,
     /// The corner one is walking to.
     pub step: u32,
+    /// Between the two, in order. One without a name isn't a stop: it only says
+    /// which way to go.
+    pub stops: Vec<Place>,
+    /// Of a round walk the length asked for, in decimetres, and which one it is.
+    pub round: u32,
+    pub turn: u32,
+    /// A line from a file that isn't made of streets, instead of a way by them.
+    pub line: Vec<P>,
+    /// What someone called it.
+    pub name: String,
 }
+
+/// A trip that was kept.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeptTrip {
+    pub map: String,
+    pub mode: u8,
+    pub journey: Journey,
+}
+
+impl Journey {
+    pub fn between(from: Place, to: Place) -> Self { Self { from, to, ..Default::default() } }
+
+    /// No longer than this app makes them, whatever the file says.
+    fn trimmed(mut self) -> Self {
+        self.stops.truncate(60);
+        self.line.truncate(400);
+        if self.line.len() < 2 {
+            self.line.clear();
+        }
+        self
+    }
+}
+
+pub(crate) fn sound(j: Option<Journey>) -> Option<Journey> { j.map(Journey::trimmed) }
 
 /// Where one was on a map that isn't open now.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -49,6 +85,9 @@ pub struct Left {
     pub shift: u8,
     pub here: Option<P>,
     pub journey: Option<Journey>,
+    /// The places of the trip being put together, and whether it goes back.
+    pub plan: Vec<Place>,
+    pub home: bool,
 }
 
 /// Fields that are missing get their usual value, and unknown ones are passed over,
@@ -57,7 +96,7 @@ pub struct Left {
 #[serde(default)]
 pub struct Saved {
     pub version: u32,
-    /// The map that was open last. The four after it belong to it.
+    /// The map that was open last. Up to the plan the rest belongs to it.
     pub map: String,
     pub centre: Option<P>,
     pub shift: u8,
@@ -66,8 +105,11 @@ pub struct Saved {
     pub mode: u8,
     pub here: Option<P>,
     pub journey: Option<Journey>,
+    pub plan: Vec<Place>,
+    pub home: bool,
     pub pins: Vec<Pin>,
-    /// The same four for other maps, the last one left first.
+    pub trips: Vec<KeptTrip>,
+    /// The same for other maps, the last one left first.
     pub elsewhere: Vec<Left>,
     /// The map chosen last. Not the same as `map` while its compartment is closed.
     pub last: String,

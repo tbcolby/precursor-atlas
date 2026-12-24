@@ -11,12 +11,16 @@ use atlas_send::place::{miles, Place};
 use atlas_send::web::Web;
 
 const USE: &str = "\
-Hands a map to Atlas on a Precursor.
+Hands a map or a walk to Atlas on a Precursor.
 
   atlas-send town.map --lan               a map you made with bake
   atlas-send --zip 12345 --miles 1 --lan  look up a zip code, fetch and make its map
   atlas-send --at 51.5,-0.12 --lan        the same for a latitude and longitude
   atlas-send --lan                        wait for a zip code typed on the Precursor
+
+  atlas-send walk.gpx --lan               a walk, for Trips on the Precursor
+
+A walk that the Precursor sends is written into the folder you start this in.
 
   --miles N    how far each way, 0.25 to 10 (1 if you don't say)
   --lan        let the network this computer is on reach it. Without it, only this computer can.
@@ -34,6 +38,7 @@ macro_rules! say {
 
 #[derive(Default)]
 struct Args {
+    walk: Option<String>,
     file: Option<String>,
     place: Option<Place>,
     miles: Option<f64>,
@@ -56,6 +61,7 @@ fn args() -> Result<Args, String> {
             "--save" => out.save = Some(next()?),
             // For tests: a program that stands in for curl.
             "--curl" => out.curl = Some(next()?),
+            _ if x.to_lowercase().ends_with(".gpx") && out.walk.is_none() => out.walk = Some(x),
             _ if x.starts_with('-') || out.file.is_some() => return Err(USE.into()),
             _ => out.file = Some(x),
         }
@@ -85,7 +91,12 @@ fn own_address() -> Option<IpAddr> {
 fn run() -> Result<(), String> {
     let a = args()?;
     let web = a.curl.map_or_else(Web::default, |c| Web { curl: c.into() });
-    let counter = Counter::new(web, |w| say!("{w}"));
+    let mut counter = Counter::new(web, |w| say!("{w}"));
+    if let Some(f) = &a.walk {
+        let text = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
+        let name = counter.offer_walk(&String::from_utf8_lossy(&text)).map_err(|e| format!("{f}: {e}"))?;
+        say!("The walk {} is ready. On the Precursor: Atlas, F1, Trips, Get a walk from your computer.", if name.is_empty() { f } else { &name });
+    }
     if let Some(f) = &a.file {
         let map = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
         let c = counter.offer(map).map_err(|e| format!("{f}: {e} Make one with bake."))?;

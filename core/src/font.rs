@@ -329,6 +329,15 @@ impl Style {
         at
     }
 
+    /// Light letters, for a dark ground.
+    pub fn text_light(&self, c: &mut Canvas, x: i32, y: i32, text: &str) {
+        let mut at = x;
+        for ch in text.chars() {
+            self.letter(c, at, y, ch, false);
+            at += self.advance(ch);
+        }
+    }
+
     pub fn text_right(&self, c: &mut Canvas, x: i32, y: i32, text: &str) { self.text(c, x - self.width(text), y, text); }
 
     pub fn text_centre(&self, c: &mut Canvas, x: i32, y: i32, text: &str) { self.text(c, x - self.width(text) / 2, y, text); }

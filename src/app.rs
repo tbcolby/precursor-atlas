@@ -4,6 +4,8 @@
 use atlas_core::atlas::{Action, Atlas};
 use atlas_core::map::Map;
 use atlas_core::maps::{Line, Order};
+#[cfg(target_family = "wasm")]
+use atlas_core::maps::{Want, Wish};
 use atlas_core::saved::{LoadError, Saved};
 use atlas_core::shelf::{self, Card, Pieces, Shelf, PIECE};
 use gam::menu::Point;
@@ -145,6 +147,18 @@ impl App {
         Ok(())
     }
 
+    /// The way on the map as a GPX file, for a page to hand out: its name and the text.
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    pub fn trip_gpx(&self) -> Result<(String, String), String> { self.atlas.trip_gpx() }
+
+    /// Put the walk of a GPX file on the map. If it is no good, the answer says why.
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    pub fn open_gpx(&mut self, text: &str) -> Result<(), String> {
+        let done = self.atlas.take_gpx(text);
+        self.draw();
+        done
+    }
+
     /// What a key asked for that isn't drawing.
     fn follow(&mut self, order: Order) {
         match order {
@@ -180,6 +194,8 @@ impl App {
                     f.stop();
                 }
             }
+            #[cfg(target_family = "wasm")]
+            Order::Get(Wish { want: Want::TakeWalk | Want::GiveWalk { .. }, .. }) => drop(self.atlas.line_news(Line::Failed("A web page can't call your computer. On a Precursor it does. Here, use the buttons for GPX files beside the screen.".into()))),
             #[cfg(target_family = "wasm")]
             Order::Get(_) => drop(self.atlas.line_news(Line::Failed("A web page can't call your computer. On a Precursor it does. Here, bring a map with the button beside the screen.".into()))),
             #[cfg(target_family = "wasm")]

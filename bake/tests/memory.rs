@@ -83,6 +83,16 @@ fn under_300_kb() {
     go(&mut a, "what is near", &[Key::F(1), Key::Down, Key::Enter]);
     go(&mut a, "something to eat", &[Key::Enter, Key::Right, Key::Right, Key::Char('o')]);
     go(&mut a, "one of them", &[Key::Down, Key::Enter]);
+    let trips = [vec![Key::F(1)], vec![Key::Down; 8], vec![Key::Enter]].concat();
+    go(&mut a, "trips", &[trips.clone(), vec![Key::Down, Key::Enter]].concat());
+    go(&mut a, "a round walk of 20 km", &[vec![Key::Right; 40], vec![Key::Enter]].concat());
+    go(&mut a, "another", &[Key::Char('n')]);
+    go(&mut a, "ten stops", &[trips, vec![Key::Enter]].concat());
+    for h in named.iter().step_by(named.len() / 11).take(10) {
+        go(&mut a, "one more", &[vec![Key::Char('a')], text(format!("{} {}", h.0, h.1)), vec![Key::Enter]].concat());
+    }
+    go(&mut a, "in the best order", &[Key::Enter]);
+    assert!(a.to_saved().journey.is_some_and(|j| j.stops.len() > 6));
     println!("the way was {} km as the crow flies; the most was {} KB, for {}", far / 2000, worst.0 / 1024, worst.1);
     assert!(far > 20_000, "not much of a way: {far}");
     assert!(worst.0 < 300 * 1024, "{} bytes for {}", worst.0, worst.1);

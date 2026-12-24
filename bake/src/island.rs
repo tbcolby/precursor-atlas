@@ -1761,6 +1761,8 @@ pub fn make(plan: &Plan) -> World {
         title: plan.title.into(),
         credit: "An invented island. No real place, no real people.".into(),
         note: format!("{} streets", s.ways.iter().filter(|w| !w.name.is_empty()).map(|w| (&w.name, w.town)).collect::<HashSet<_>>().len()),
+        // In the middle of the Atlantic, on the equator, where a unit is half a metre and no land is.
+        corner: Some(atlas_core::geo::Corner { west: -25.0, top: 0.0 }),
         min: (0, 0),
         max,
         start,

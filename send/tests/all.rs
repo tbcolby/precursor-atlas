@@ -105,8 +105,10 @@ impl Drop for Program {
 }
 
 /// Start the program and read address and code off its screen, as a person does.
-fn start(args: &[&str]) -> Program {
-    let mut p = Command::new(env!("CARGO_BIN_EXE_atlas-send")).args(args).args(["--port", "0"]).stdout(Stdio::piped()).spawn().unwrap();
+fn start(args: &[&str]) -> Program { start_in(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")), args) }
+
+fn start_in(folder: &std::path::Path, args: &[&str]) -> Program {
+    let mut p = Command::new(env!("CARGO_BIN_EXE_atlas-send")).current_dir(folder).args(args).args(["--port", "0"]).stdout(Stdio::piped()).spawn().unwrap();
     let (mut address, mut code) = (String::new(), None);
     for l in BufReader::new(p.stdout.take().unwrap()).lines().map(Result::unwrap) {
         if let Some(a) = l.trim().strip_prefix("Address") {
@@ -166,4 +168,35 @@ fn a_file_is_offered_and_wrong_ones_are_not() {
         let out = Command::new(env!("CARGO_BIN_EXE_atlas-send")).args(args).output().unwrap();
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(why), "{args:?}: {out:?}");
     }
+}
+
+#[test]
+fn walks_come_and_go() {
+    use atlas_core::gpx::{read, write, Track};
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("walks");
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    // As long as a watch writes them.
+    let long = Track { name: "Long & winding".into(), line: (0..30_000).map(|i| {
+        let t = i as f64 / 300.0;
+        ((t.sin() * 900.0 + (t * 7.3).sin() * 60.0) as i32 + i, (t.cos() * 700.0) as i32 + i / 2)
+    }).collect(), stops: vec![((5, 5), "Tea".into())] };
+    let file = dir.join("in.gpx");
+    std::fs::write(&file, write(&long)).unwrap();
+    let p = start_in(&dir, &[file.to_str().unwrap()]);
+    let mut talk = call(connect(&p.1).unwrap(), &p.2, [1; 32]).unwrap();
+    assert_eq!(ask(&mut talk, &Ask::Look).unwrap(), Answer::Nothing);
+    let Answer::Walk(text) = ask(&mut talk, &Ask::Walk).unwrap() else { panic!() };
+    let got = read(&text).unwrap();
+    assert!(text.len() <= atlas_link::LONGEST_WALK && got.line.len() > 100 && got.name == long.name && got.stops == long.stops);
+    assert_eq!((got.line[0], got.line.last()), (long.line[0], long.line.last()));
+    // Names that would lead elsewhere don't, and nothing is written over.
+    let mine = write(&Track { name: "x".into(), line: vec![(1, 1), (2, 2)], stops: vec![] });
+    for (name, kept) in [("Round, by the mill", "Round by the mill.gpx"), ("Round, by the mill", "Round by the mill 2.gpx"), ("../../etc/passwd", "etc passwd.gpx"), ("/", "walk.gpx"), ("", "walk 2.gpx")] {
+        assert_eq!(ask(&mut talk, &Ask::Keep { name: name.into(), gpx: mine.clone() }).unwrap(), Answer::Kept(kept.into()));
+        assert_eq!(std::fs::read_to_string(dir.join(kept)).unwrap(), mine);
+    }
+    assert!(matches!(ask(&mut talk, &Ask::Keep { name: "a".into(), gpx: "#!/bin/sh".into() }).unwrap(), Answer::No(_)));
+    assert!(matches!(ask(&mut talk, &Ask::Keep { name: "a".into(), gpx: mine + &" ".repeat(33_000) }).unwrap(), Answer::No(_)));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6);
 }

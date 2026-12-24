@@ -13,14 +13,16 @@ use crate::format::{each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
 use crate::map::Map;
 use crate::hours::Hours;
-use crate::maps::{Form, Line, Order};
+use crate::maps::{Form, Line, Order, Want};
 use crate::near::Near;
 use crate::nearby::Row;
 use crate::route::{self, Edge, Route};
-use crate::saved::{clip, mode, Journey, Left, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_LEFT, MOST_PINS, VERSION};
+use crate::saved::{clip, mode, sound, Journey, KeptTrip, Left, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_LEFT, MOST_PINS, MOST_TRIPS, VERSION};
 use crate::say;
 use crate::search::{self, Found};
 use crate::shelf::Kept;
+use crate::trip::{self, MOST_STOPS};
+use crate::trips::{drawn, Plan};
 use crate::view::View;
 
 /// The island that comes with the app, so that it works when first opened.
@@ -35,8 +37,6 @@ const SMALL_STEP: i32 = 6;
 pub(crate) const STRIP: i32 = 42;
 /// A street belongs to the cross when it is this many dots away or less.
 const NEAR: i32 = 22;
-/// How far to look for a street to set out from: 4 km on the island.
-const REACH: i32 = 1 << 13;
 const LONGEST_SEARCH: usize = 40;
 const HITS: usize = 40;
 
@@ -57,6 +57,8 @@ pub(crate) enum Aim {
     End { from: Option<Place> },
     /// To say where one is, and maybe go on from there.
     Here { to: Option<Place>, walk: bool },
+    /// One more place for a trip.
+    Stop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +69,7 @@ pub(crate) enum Do {
     Unpin,
     IAmHere,
     Measure,
+    AddStop,
     Hours(u32),
 }
 
@@ -80,13 +83,14 @@ pub(crate) enum Item {
     Measure,
     Whole,
     Maps,
+    Trips,
     Units,
     Help,
     About,
     Leave,
 }
 
-pub(crate) const MENU: [Item; 12] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Units, Item::Help, Item::About, Item::Leave];
+pub(crate) const MENU: [Item; 13] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Trips, Item::Units, Item::Help, Item::About, Item::Leave];
 
 /// Ways to say where one starts.
 pub(crate) const STARTS: [&str; 3] = ["Two streets that cross", "Find a name", "Point to it on the map"];
@@ -113,6 +117,14 @@ pub(crate) enum Page {
     Pins { sel: usize },
     Note { pin: usize, text: String, new: bool },
     Measure,
+    /// Round walks, and trips that were kept.
+    Trips { sel: usize },
+    /// The stops of the trip being put together.
+    Plan { sel: usize },
+    /// How long a round walk should be.
+    Round,
+    /// What to call a trip that is kept.
+    Name { text: String },
     /// The maps there are. Which one is chosen: the island, then the others, then getting one.
     Maps { sel: usize },
     /// "Delete it?"
@@ -128,6 +140,8 @@ pub(crate) enum Page {
 pub(crate) struct Trip {
     pub journey: Journey,
     pub route: Route,
+    /// Where on the line each stop is, and the end.
+    pub ends: Vec<u32>,
 }
 
 /// The ways round a corner, for its picture.
@@ -169,7 +183,13 @@ pub struct Atlas {
     /// The map chosen last, open or not, and the computer called last.
     pub(crate) last: String,
     pub(crate) computer: String,
+    /// What the computer is called for.
+    pub(crate) want: Want,
     pub(crate) trip: Option<Trip>,
+    pub(crate) plan: Plan,
+    pub(crate) trips: Vec<KeptTrip>,
+    /// How long a round walk was last, in halves.
+    pub(crate) halves: u32,
     pub(crate) typed: String,
     pub(crate) found: Found,
     pub(crate) line: Vec<P>,
@@ -217,7 +237,11 @@ impl Atlas {
             form: Form::default(),
             last,
             computer: String::new(),
+            want: Want::Map,
             trip: None,
+            plan: Plan::default(),
+            trips: Vec::new(),
+            halves: 6,
             typed: String::new(),
             found: Found::default(),
             line: Vec::new(),
@@ -269,7 +293,10 @@ impl Atlas {
             mode: self.mode as u8,
             here: self.here,
             journey: self.trip.as_ref().map(|t| t.journey.clone()),
+            plan: self.plan.places.clone(),
+            home: self.plan.home,
             pins: self.pins.clone(),
+            trips: self.trips.clone(),
             elsewhere: self.elsewhere.clone(),
             last: self.last.clone(),
             computer: self.computer.clone(),
@@ -282,18 +309,19 @@ impl Atlas {
             return Err(LoadError::NewerVersion(s.version));
         }
         let now = crate::maps::island_id();
-        let names = [&mut s.map, &mut s.last].into_iter().chain(s.pins.iter_mut().map(|p| &mut p.map)).chain(s.elsewhere.iter_mut().map(|l| &mut l.map));
+        let names = [&mut s.map, &mut s.last].into_iter().chain(s.pins.iter_mut().map(|p| &mut p.map)).chain(s.elsewhere.iter_mut().map(|l| &mut l.map)).chain(s.trips.iter_mut().map(|t| &mut t.map));
         names.filter(|n| crate::maps::OLD_ISLANDS.contains(&n.as_str())).for_each(|n| n.clone_from(&now));
         self.miles = s.miles;
         self.mode = mode(s.mode);
         self.greeted = s.greeted;
         self.pins = s.pins;
+        self.trips = s.trips.into_iter().filter_map(|t| sound(Some(t.journey)).map(|journey| KeptTrip { journey, ..t })).take(MOST_TRIPS).collect();
         self.version += 1;
         self.elsewhere = s.elsewhere;
         self.last = [s.last, s.map.clone(), core::mem::take(&mut self.last)].into_iter().find(|l| !l.is_empty()).unwrap_or_default();
         self.computer = s.computer;
         // The rest means something only on the map it was made with.
-        self.put_away(Left { map: s.map, centre: s.centre, shift: s.shift, here: s.here, journey: s.journey });
+        self.put_away(Left { map: s.map, centre: s.centre, shift: s.shift, here: s.here, journey: s.journey, plan: s.plan, home: s.home });
         self.take_out();
         Ok(())
     }
@@ -317,9 +345,10 @@ impl Atlas {
         }
         self.keep_inside();
         self.here = l.here;
-        if let Some(j) = l.journey {
+        self.plan = Plan { places: l.plan.into_iter().take(MOST_STOPS).collect(), home: l.home, own_order: false };
+        if let Some(j) = sound(l.journey) {
             let step = j.step;
-            if self.travel(j.from, j.to).is_ok() {
+            if self.travel(j).is_ok() {
                 if let Some(t) = &mut self.trip {
                     t.journey.step = step.min(t.route.steps.len() as u32 - 1);
                 }
@@ -329,7 +358,7 @@ impl Atlas {
 
     /// Open another map, or the island. Where one was on this one is kept.
     pub fn open_map(&mut self, map: Option<Map>) {
-        let left = Left { map: self.map_id(), centre: Some(self.centre), shift: self.shift, here: self.here, journey: self.trip.take().map(|t| t.journey) };
+        let left = Left { map: self.map_id(), centre: Some(self.centre), shift: self.shift, here: self.here, journey: self.trip.take().map(|t| t.journey), plan: core::mem::take(&mut self.plan.places), home: self.plan.home };
         self.put_away(left);
         self.map = map.unwrap_or_else(orlock);
         (self.centre, self.shift) = (self.map.header.start, self.map.header.shift);
@@ -359,13 +388,13 @@ impl Atlas {
         }
         let page = core::mem::replace(&mut self.open, Page::Map);
         // From anywhere but where letters are written.
-        let writing = matches!(page, Page::Find { .. } | Page::Note { .. } | Page::Form { .. });
+        let writing = matches!(page, Page::Find { .. } | Page::Note { .. } | Page::Form { .. } | Page::Name { .. });
         match key {
             Key::F(1) if !writing => {
                 self.open = if matches!(page, Page::Menu { .. }) { Page::Map } else { Page::Menu { sel: 0 } };
                 return Action::Stay;
             }
-            Key::F(2) if !matches!(page, Page::Note { .. } | Page::Form { .. }) => {
+            Key::F(2) if !matches!(page, Page::Note { .. } | Page::Form { .. } | Page::Name { .. }) => {
                 if !matches!(page, Page::Find { .. }) {
                     self.aim = Aim::Look;
                 }
@@ -397,6 +426,10 @@ impl Atlas {
             Page::Pins { sel } => self.on_pins(key, sel),
             Page::Note { pin, text, new } => self.on_note(key, pin, text, new),
             Page::Measure => self.on_measure(key),
+            Page::Trips { sel } => self.on_trips(key, sel),
+            Page::Plan { sel } => self.on_plan(key, sel),
+            Page::Round => self.on_round(key),
+            Page::Name { text } => self.on_name(key, text),
             Page::Maps { sel } => self.on_maps(key, sel),
             Page::Remove { sel } => self.on_remove(key, sel),
             Page::Form { at } => self.on_form(key, at),
@@ -472,7 +505,9 @@ impl Atlas {
             }
             Key::Enter => self.card(),
             Key::Backspace if self.aim != Aim::Look => {
-                self.aim = Aim::Look;
+                if core::mem::replace(&mut self.aim, Aim::Look) == Aim::Stop {
+                    return self.open_plan();
+                }
                 self.word = "Never mind, then".into();
             }
             Key::Backspace => match self.back.pop() {
@@ -561,6 +596,7 @@ impl Atlas {
         if pinned {
             list.insert(3, Do::Unpin);
         }
+        list.push(Do::AddStop);
         if let Some(h) = near.and_then(|n| n.hours) {
             list.push(Do::Hours(h));
         }
@@ -593,6 +629,7 @@ impl Atlas {
                         }
                     }
                     Do::IAmHere => self.i_am_at(&place),
+                    Do::AddStop => self.add_stop(place),
                     Do::Hours(id) => self.open_hours(place.name, id),
                     Do::Measure => {
                         self.line = alloc::vec![place.at];
@@ -614,7 +651,7 @@ impl Atlas {
 
     // Finding.
 
-    fn find(&mut self, text: &str) {
+    pub(crate) fn find(&mut self, text: &str) {
         self.typed = text.into();
         self.look();
         self.open = Page::Find { sel: 0 };
@@ -643,10 +680,11 @@ impl Atlas {
             }
             Key::Backspace => {
                 if self.typed.pop().is_none() {
-                    if self.aim != Aim::Look {
-                        self.word = "Never mind, then".into();
+                    match core::mem::replace(&mut self.aim, Aim::Look) {
+                        Aim::Look => {}
+                        Aim::Stop => self.open_plan(),
+                        _ => self.word = "Never mind, then".into(),
                     }
-                    self.aim = Aim::Look;
                     return;
                 }
                 self.look();
@@ -721,19 +759,20 @@ impl Atlas {
     fn choose(&mut self, place: Place) {
         match core::mem::replace(&mut self.aim, Aim::Look) {
             Aim::Look => {}
+            Aim::Stop => self.add_stop(place),
             Aim::Here { to, walk } => {
                 self.i_am_at(&place);
                 if let Some(to) = to {
-                    self.go(place, to, walk);
+                    self.go(if walk { self.rest_from(place, to) } else { Journey::between(place, to) }, walk);
                 }
             }
             Aim::Start { to, walk } => {
                 if walk {
                     self.i_am_at(&place);
                 }
-                self.go(place, to, walk);
+                self.go(if walk { self.rest_from(place, to) } else { Journey::between(place, to) }, walk);
             }
-            Aim::End { from: Some(from) } => self.go(from, place, false),
+            Aim::End { from: Some(from) } => self.go(Journey::between(from, place), false),
             Aim::End { from: None } => self.start(place),
         }
     }
@@ -743,7 +782,7 @@ impl Atlas {
     /// A way to `to`, from where one is, or else ask where that is.
     fn start(&mut self, to: Place) {
         match self.here {
-            Some(at) => self.go(Place { at, name: "where you are".into() }, to, false),
+            Some(at) => self.go(Journey::between(Place { at, name: "where you are".into() }, to), false),
             None => {
                 self.aim = Aim::Start { to, walk: false };
                 self.open = Page::Ask { sel: 0 };
@@ -782,8 +821,8 @@ impl Atlas {
     }
 
     /// Work out a way and show it.
-    fn go(&mut self, from: Place, to: Place, walk: bool) {
-        match self.travel(from, to) {
+    pub(crate) fn go(&mut self, journey: Journey, walk: bool) {
+        match self.travel(journey) {
             Ok(()) if walk => self.open = Page::Walk,
             Ok(()) => {
                 self.fit();
@@ -793,23 +832,49 @@ impl Atlas {
         }
     }
 
-    fn travel(&mut self, from: Place, to: Place) -> Result<(), String> {
+    /// The new way takes the place of the old one, which stays if there is none.
+    fn travel(&mut self, journey: Journey) -> Result<(), String> {
+        // Both at once would be much to hold: the old one is worked out again if need be.
+        let old = self.trip.take().map(|t| (t.journey, t.route.mode));
+        let done = self.set_out(journey);
+        if let (Err(_), Some((j, m))) = (&done, old) {
+            let (now, step) = (self.mode, j.step);
+            self.mode = m;
+            if self.set_out(j).is_ok() {
+                if let Some(t) = &mut self.trip {
+                    t.journey.step = step.min(t.route.steps.len() as u32 - 1);
+                }
+            }
+            self.mode = now;
+        }
+        done
+    }
+
+    fn set_out(&mut self, journey: Journey) -> Result<(), String> {
         // Pictures of the map can be read again; a search needs the room.
-        self.map.forget_tiles();
+        self.map.for_ways();
         let m = self.mode;
-        let may = |e: &Edge| e.open_to(m, false) || e.open_to(m, true);
-        let a = route::nearest(&mut self.map, from.at, REACH, may).ok_or("There is no street near the start")?;
-        let b = route::nearest(&mut self.map, to.at, REACH, may).ok_or("There is no street near the end")?;
-        let none = || format!("There is no way there {}", say::mode(m).to_lowercase());
-        let route = route::way(&mut self.map, &a, &b, m).ok_or_else(none)?;
-        self.trip = Some(Trip { journey: Journey { from, to, step: 0 }, route });
+        let (route, ends) = if journey.line.is_empty() {
+            let mut spots = Vec::with_capacity(journey.stops.len() + 2);
+            for (p, usual) in [(&journey.from, "the start")].into_iter().chain(journey.stops.iter().map(|s| (s, "a stop"))).chain([(&journey.to, "the end")]) {
+                let name = if usual == "a stop" && !p.name.is_empty() { &p.name } else { usual };
+                spots.push((trip::spot(&mut self.map, p.at, m).ok_or_else(|| format!("There is no street near {name}"))?, !p.name.is_empty()));
+            }
+            trip::through(&mut self.map, &spots, m).map_err(|part| match journey.stops.get(part).filter(|s| !s.name.is_empty()) {
+                Some(s) => format!("There is no way to {} {}", s.name, say::mode(m).to_lowercase()),
+                None => format!("There is no way there {}", say::mode(m).to_lowercase()),
+            })?
+        } else {
+            drawn(&self.map, &journey)
+        };
+        self.trip = Some(Trip { journey: Journey { step: 0, ..journey }, route, ends });
         self.corner = None;
         self.version += 1;
         Ok(())
     }
 
     /// Look at all of the way.
-    fn fit(&mut self) {
+    pub(crate) fn fit(&mut self) {
         let Some(t) = &self.trip else { return };
         let (mut lo, mut hi) = (t.route.line[0], t.route.line[0]);
         for p in &t.route.line {
@@ -843,11 +908,15 @@ impl Atlas {
             }
             Key::Char('m' | 'M') => {
                 let Some(j) = self.trip.as_ref().map(|t| t.journey.clone()) else { return };
+                if !j.line.is_empty() {
+                    self.word = "This walk is a line from a file, not a way by streets. It stays as it is.".into();
+                    return;
+                }
                 let mut word = String::new();
                 // On to the next that gets there. The one it was always does.
                 for _ in 0..3 {
                     self.mode = mode((self.mode as u8 + 1) % 3);
-                    match self.travel(j.from.clone(), j.to.clone()) {
+                    match self.travel(j.clone()) {
                         Ok(()) => break,
                         Err(why) => word = why,
                     }
@@ -856,15 +925,18 @@ impl Atlas {
                 self.fit();
             }
             Key::Char('x' | 'X') => {
-                if let Some(Journey { from, to, .. }) = self.trip.as_ref().map(|t| t.journey.clone()) {
+                if let Some(mut j) = self.trip.as_ref().map(|t| t.journey.clone()) {
                     // One way streets may make the way back another.
-                    self.go(to, from, false);
+                    core::mem::swap(&mut j.from, &mut j.to);
+                    j.stops.reverse();
+                    j.line.reverse();
+                    j.step = 0;
+                    self.go(j, false);
                 }
             }
-            Key::Char('n' | 'N') => {
-                self.aim = Aim::End { from: None };
-                self.find("");
-            }
+            Key::Char('n' | 'N') => self.another(),
+            Key::Char('s' | 'S') => self.keep_trip(),
+            Key::Char('g' | 'G') => self.give(),
             Key::Char('c' | 'C') => {
                 self.end_trip();
                 self.word = "The way is gone from the map".into();
@@ -1064,6 +1136,7 @@ impl Atlas {
                         self.jump((h.min.0 / 2 + h.max.0 / 2, h.min.1 / 2 + h.max.1 / 2), self.widest());
                     }
                     Item::Maps => self.open_maps(),
+                    Item::Trips => self.open = Page::Trips { sel: 0 },
                     Item::Units => {
                         self.miles = !self.miles;
                         self.open = Page::Menu { sel };
@@ -1094,6 +1167,9 @@ impl Atlas {
     pub fn names_shown(&self) -> &[Placed] { &self.placed }
 
     pub fn reads(&self) -> crate::map::Reads { self.map.reads }
+
+    /// Decimetres of the way that is on the map.
+    pub fn route_length(&self) -> Option<u32> { self.trip.as_ref().map(|t| t.route.length) }
 }
 
 /// "library in Harrowmere", "library, near Orlock".

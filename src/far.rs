@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use atlas_core::maps::{Line, Wish};
+use atlas_core::maps::{Line, Want, Wish};
 use atlas_core::shelf::{Card, Shelf};
 use atlas_link::fetch::{ask, bring, call, connect, keep, Step, Trouble};
 use atlas_link::wire::{Code, LinkError, Talk};
@@ -15,6 +15,8 @@ use precursor_appkit::rng::Trng;
 
 use crate::disk::Disk;
 
+const NO_RANDOM: &str = "No random numbers, so no safe call.";
+const WRONG_CODE: &str = "The code isn't right. atlas-send makes a new one each time it starts.";
 /// After a break it calls again by itself, so often.
 const AGAIN: u32 = 3;
 /// A call from which nothing is heard for so many seconds is given up. The time limit
@@ -58,7 +60,7 @@ impl Far {
         let put = {
             let quiet = quiet.clone();
             move |l: Line| {
-                quiet.store(if matches!(l, Line::Done(..) | Line::Failed(_)) { OVER } else { 0 }, SeqCst);
+                quiet.store(if matches!(l, Line::Done(..) | Line::Walk(_) | Line::Given(_) | Line::Failed(_)) { OVER } else { 0 }, SeqCst);
                 if let Ok(mut now) = line.lock() {
                     *now = l;
                 }
@@ -89,12 +91,34 @@ impl Far {
                 on
             };
             tell(Line::Calling);
-            let end = match get(&wish, &mut disk, &tell) {
-                Ok(card) => Line::Done(card.id, card.title),
+            let end = match if wish.want == Want::Map { get(&wish, &mut disk, &tell).map(|card| Line::Done(card.id, card.title)) } else { walk(&wish) } {
+                Ok(end) => end,
                 Err(why) => Line::Failed(why),
             };
             tell(end);
         });
+    }
+}
+
+/// Fetch a walk or hand one over: one question, one answer.
+fn walk(wish: &Wish) -> Result<Line, String> {
+    const OLD: &str = "Your computer didn't understand. For walks it needs atlas-send 0.6 or newer.";
+    let code = Code::parse(&wish.code).ok_or("There is a typing mistake in the code.")?;
+    let mut trng = xous_names::XousNames::new().ok().and_then(|x| Trng::new(&x).ok()).ok_or(NO_RANDOM)?;
+    let mut random = [0u8; 32];
+    entropy::fill(&mut trng, &mut random).map_err(|_| NO_RANDOM)?;
+    let mut talk = connect(&wish.address).and_then(|line| call(line, &code, random)).map_err(|e| if e == LinkError::Code { WRONG_CODE } else { e.text() })?;
+    let what = match &wish.want {
+        Want::GiveWalk { name, text } => Ask::Keep { name: name.clone(), gpx: text.clone() },
+        _ => Ask::Walk,
+    };
+    match ask(&mut talk, &what) {
+        Ok(Answer::Walk(text)) => Ok(Line::Walk(text)),
+        Ok(Answer::Kept(file)) => Ok(Line::Given(file)),
+        Ok(Answer::No(why)) => Err(why),
+        // One from before 0.6 hangs up at a word it doesn't know.
+        Ok(_) | Err(LinkError::Line | LinkError::Left) => Err(OLD.into()),
+        Err(e) => Err(e.text().into()),
     }
 }
 
@@ -149,8 +173,8 @@ impl Shelf for Patient {
 
 fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
     let code = Code::parse(&wish.code).ok_or("There is a typing mistake in the code.")?;
-    let xns = xous_names::XousNames::new().map_err(|_| "No random numbers, so no safe call.")?;
-    let mut trng = Trng::new(&xns).map_err(|_| "No random numbers, so no safe call.")?;
+    let xns = xous_names::XousNames::new().map_err(|_| NO_RANDOM)?;
+    let mut trng = Trng::new(&xns).map_err(|_| NO_RANDOM)?;
     // What is wanted: once it is made, the map itself.
     let mut found: Option<Card> = None;
     let mut asked = wish.place.is_empty();
@@ -159,7 +183,7 @@ fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<C
     loop {
         let mut once = || -> Result<Card, Result<Trouble, String>> {
             let mut random = [0u8; 32];
-            entropy::fill(&mut trng, &mut random).map_err(|_| Err("No random numbers, so no safe call.".to_string()))?;
+            entropy::fill(&mut trng, &mut random).map_err(|_| Err(NO_RANDOM.to_string()))?;
             let line = connect(&wish.address).map_err(|e| Ok(e.into()))?;
             let mut line = Call(Some(call(line, &code, random).map_err(|e| Ok(e.into()))?));
             let Some(talk) = &mut line.0 else { return Err(Ok(LinkError::Line.into())) };
@@ -178,6 +202,7 @@ fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<C
                             Answer::Ready(c) => break c,
                             Answer::Nothing => return Err(Err("Your computer has no map to offer. Give a zip code here, or start atlas-send with a map.".into())),
                             Answer::No(why) => return Err(Err(why)),
+                            Answer::Walk(_) | Answer::Kept(_) => return Err(Ok(Trouble::Line(LinkError::Garbled))),
                             Answer::Working(what) => {
                                 if !tell(Line::Working(what)) {
                                     return Err(Ok(Trouble::Stopped));
@@ -221,7 +246,7 @@ fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<C
                 std::thread::sleep(Duration::from_secs(2));
             }
             // A wrong code looks like this from here.
-            Err(Ok(Trouble::Line(LinkError::Code))) => return Err("The code isn't right. atlas-send makes a new one each time it starts.".into()),
+            Err(Ok(Trouble::Line(LinkError::Code))) => return Err(WRONG_CODE.into()),
             Err(Ok(t)) => return Err(t.text().into()),
         }
     }

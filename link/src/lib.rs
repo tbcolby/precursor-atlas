@@ -21,7 +21,14 @@ pub enum Ask {
     /// Make a map of a place: a zip code, or a latitude and longitude. The computer
     /// has to look for it on the internet.
     Make { place: String, quarter_miles: u32 },
+    /// The walk that is offered, a GPX file.
+    Walk,
+    /// Keep this walk. Not longer than `LONGEST_WALK`.
+    Keep { name: String, gpx: String },
 }
+
+/// Bytes of a GPX file that go through in one message.
+pub const LONGEST_WALK: usize = 32 * 1024;
 
 /// What the computer answers, but for the parts of a map, which come as they are.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +36,10 @@ pub enum Answer {
     Nothing,
     Working(String),
     Ready(Card),
+    /// A GPX file, no longer than `LONGEST_WALK`.
+    Walk(String),
+    /// It is kept, in a file of this name.
+    Kept(String),
     /// It didn't work, and why, in a sentence.
     No(String),
 }

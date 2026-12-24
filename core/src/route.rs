@@ -334,6 +334,8 @@ pub enum Turn {
     Back,
     /// Leave a roundabout by this exit.
     Ring(u8),
+    /// One of the places one wanted to see on the way: its number, the first is 0.
+    Stop(u8),
     End,
 }
 
@@ -374,17 +376,83 @@ struct Leg {
     to: u32,
 }
 
-/// The best way from one spot to another. `None` if there is none.
-pub fn way(map: &mut Map, from: &Spot, to: &Spot, mode: Mode) -> Option<Route> {
-    let wide = wide(map);
+/// What a search found: the cost, and both climbs with the crossing where they meet.
+struct Climb {
+    cost: u32,
+    /// 0: straight along one street.
+    meet: u32,
+    out: Side,
+    back: Side,
+    looked: u32,
+}
+
+/// What the best way costs, in tenths of a second, without working out where it goes.
+pub fn cost(map: &mut Map, from: &Spot, to: &Spot, mode: Mode) -> Option<u32> {
     let (a, b) = (edge(map, from.edge)?, edge(map, to.edge)?);
-    // On one street, straight along it.
-    let mut best = u32::MAX;
-    let mut meet = 0;
-    if from.edge == to.edge && a.open_to(mode, to.along < from.along) {
-        best = a.part(mode, from.along.abs_diff(to.along));
+    climb(map, from, to, mode, &a, &b).map(|c| c.cost)
+}
+
+/// What every way from each of these places to each other one costs, `u32::MAX` if there
+/// is none. Each climb is made once and to its end, and then they are compared: for ten
+/// places that is 20 climbs in place of 90 pairs of them.
+pub fn costs(map: &mut Map, spots: &[Spot], mode: Mode) -> Option<Vec<Vec<u32>>> {
+    let (mut edges, mut ups) = (Vec::new(), Vec::new());
+    for s in spots {
+        let e = edge(map, s.edge)?;
+        let out = setting_out(map, s, mode, &e)?;
+        let out = to_the_top(map, out, mode, true)?;
+        let back = coming_in(map, s, mode, &e)?;
+        ups.push((out, to_the_top(map, back, mode, false)?));
+        edges.push(e);
     }
-    let (mut out, mut back) = (Side::default(), Side::default());
+    let one = |i: usize, k: usize| {
+        let (from, to, e) = (&spots[i], &spots[k], &edges[i]);
+        let mut best = if from.edge == to.edge && e.open_to(mode, to.along < from.along) { e.part(mode, from.along.abs_diff(to.along)) } else { u32::MAX };
+        let (mut a, mut b) = (ups[i].0.iter().peekable(), ups[k].1.iter().peekable());
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            match x.0.cmp(&y.0) {
+                core::cmp::Ordering::Less => drop(a.next()),
+                core::cmp::Ordering::Greater => drop(b.next()),
+                core::cmp::Ordering::Equal => {
+                    best = best.min(x.1.saturating_add(y.1));
+                    a.next();
+                }
+            }
+        }
+        best
+    };
+    Some((0..spots.len()).map(|i| (0..spots.len()).map(|k| if spots[i] == spots[k] { 0 } else { one(i, k) }).collect()).collect())
+}
+
+/// All that lies above a place, with what it costs to get there or from there, by number.
+fn to_the_top(map: &mut Map, mut side: Side, mode: Mode, forward: bool) -> Option<Vec<(u32, u32)>> {
+    let wide = wide(map);
+    let (go, come) = if forward { (AWAY, TOWARDS) } else { (TOWARDS, AWAY) };
+    let (mut arcs, mut done) = (Vec::new(), Vec::new());
+    while let Some(Reverse((cost, at))) = side.heap.pop() {
+        if side.seen.get(&at).is_none_or(|s| s.0 < cost) {
+            continue;
+        }
+        node(map, mode, wide, at, &mut arcs)?;
+        if arcs.iter().any(|a| a.bits & come != 0 && side.seen.get(&a.to).is_some_and(|s| s.0.saturating_add(a.cost) < cost)) {
+            continue;
+        }
+        done.push((at, cost));
+        for a in arcs.iter().filter(|a| a.bits & go != 0) {
+            side.offer(a.to, cost.saturating_add(a.cost), at);
+        }
+        if side.seen.len() > MOST {
+            return None;
+        }
+    }
+    done.sort_unstable();
+    done.shrink_to_fit();
+    Some(done)
+}
+
+/// The first crossings one comes to from a place.
+fn setting_out(map: &mut Map, from: &Spot, mode: Mode, a: &Edge) -> Option<Side> {
+    let mut out = Side::default();
     for (backwards, end) in [(false, 1), (true, 0)] {
         if a.open_to(mode, backwards) {
             let cost = a.part(mode, if backwards { from.along } else { a.length - from.along.min(a.length) });
@@ -393,13 +461,33 @@ pub fn way(map: &mut Map, from: &Spot, to: &Spot, mode: Mode) -> Option<Route> {
                 out.offer(n, cost, 0);
             }
         }
+    }
+    Some(out)
+}
+
+/// The last crossings before one gets there.
+fn coming_in(map: &mut Map, to: &Spot, mode: Mode, b: &Edge) -> Option<Side> {
+    let mut back = Side::default();
+    for (backwards, end) in [(false, 0), (true, 1)] {
         if b.open_to(mode, backwards) {
             let cost = b.part(mode, if backwards { b.length - to.along.min(b.length) } else { to.along });
-            for n in junction(map, b.ends[1 - end])?.leaving(mode, b.id) {
+            for n in junction(map, b.ends[end])?.leaving(mode, b.id) {
                 back.offer(n, cost, 0);
             }
         }
     }
+    Some(back)
+}
+
+fn climb(map: &mut Map, from: &Spot, to: &Spot, mode: Mode, a: &Edge, b: &Edge) -> Option<Climb> {
+    let wide = wide(map);
+    // On one street, straight along it.
+    let mut best = u32::MAX;
+    let mut meet = 0;
+    if from.edge == to.edge && a.open_to(mode, to.along < from.along) {
+        best = a.part(mode, from.along.abs_diff(to.along));
+    }
+    let (mut out, mut back) = (setting_out(map, from, mode, a)?, coming_in(map, to, mode, b)?);
     let mut arcs = Vec::new();
     let mut looked = 0;
     while out.next().min(back.next()) < best {
@@ -429,9 +517,15 @@ pub fn way(map: &mut Map, from: &Spot, to: &Spot, mode: Mode) -> Option<Route> {
             return None;
         }
     }
-    if best == u32::MAX {
-        return None;
-    }
+    (best < u32::MAX).then_some(Climb { cost: best, meet, out, back, looked })
+}
+
+/// The best way from one spot to another. `None` if there is none.
+pub fn way(map: &mut Map, from: &Spot, to: &Spot, mode: Mode) -> Option<Route> {
+    let wide = wide(map);
+    let (a, b) = (edge(map, from.edge)?, edge(map, to.edge)?);
+    let Climb { cost: best, meet, out, back, looked } = climb(map, from, to, mode, &a, &b)?;
+    let mut arcs = Vec::new();
     let mut legs: Vec<Leg> = Vec::new();
     if meet == 0 {
         legs.push(Leg { edge: from.edge, from: from.along, to: to.along });
@@ -628,7 +722,7 @@ const ASIDE: u32 = 1500;
 
 /// Fewer words: a few metres over a crossing or from one path to the next belong to
 /// what comes after them, and going on along the same street is no step.
-fn calm(r: &mut Route) {
+pub(crate) fn calm(r: &mut Route) {
     let line = &r.line;
     let mut out: Vec<Step> = Vec::with_capacity(r.steps.len());
     let mut all = core::mem::take(&mut r.steps).into_iter().peekable();
@@ -663,7 +757,7 @@ fn calm(r: &mut Route) {
     let mut i = 0;
     while i + 2 < out.len() {
         let (a, b, c) = (&out[i], &out[i + 1], &out[i + 2]);
-        let plain = |s: &Step| !matches!(s.turn, Turn::Ring(_) | Turn::End | Turn::Back) && !matches!(s.road, Road::Ferry | Road::Steps);
+        let plain = |s: &Step| !matches!(s.turn, Turn::Ring(_) | Turn::End | Turn::Stop(_) | Turn::Back) && !matches!(s.road, Road::Ferry | Road::Steps);
         let brief = b.length < STUB || b.name.is_none() && b.road == Road::Path && b.length < ASIDE;
         if a.name.is_some() && a.name == c.name && a.road != Road::Ferry && brief && plain(b) && plain(c) {
             out[i].length += out[i + 1].length + out[i + 2].length;

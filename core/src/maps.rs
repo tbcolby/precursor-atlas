@@ -28,6 +28,17 @@ pub enum Order {
     Stop,
 }
 
+/// What the computer is called for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Want {
+    #[default]
+    Map,
+    /// The walk it offers, a GPX file.
+    TakeWalk,
+    /// To keep the walk on the map, as a GPX file.
+    GiveWalk { name: String, text: String },
+}
+
 /// What was filled in to get a map.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Wish {
@@ -36,6 +47,7 @@ pub struct Wish {
     /// A zip code, or a latitude and longitude. Empty: what the computer offers.
     pub place: String,
     pub quarter_miles: u32,
+    pub want: Want,
 }
 
 /// How the call to the computer is going.
@@ -50,6 +62,10 @@ pub enum Line {
     Checking { done: u32, of: u32 },
     /// It is on the shelf: its id and name.
     Done(String, String),
+    /// The GPX file that was asked for.
+    Walk(String),
+    /// The computer has the walk, and calls the file so.
+    Given(String),
     /// Why not.
     Failed(String),
 }
@@ -107,6 +123,19 @@ impl Atlas {
             return false;
         }
         self.far = line;
+        // A walk goes on the map at once, if nobody has gone elsewhere.
+        if let (Line::Walk(text), Page::Getting) = (&self.far, &self.open) {
+            let text = text.clone();
+            self.open = Page::Map;
+            match self.take_gpx(&text) {
+                Ok(()) => self.far = Line::Idle,
+                Err(why) => {
+                    self.far = Line::Failed(why);
+                    self.open = Page::Getting;
+                }
+            }
+            return true;
+        }
         matches!(self.open, Page::Getting)
     }
 
@@ -146,13 +175,17 @@ impl Atlas {
             Key::Down => sel = (sel + 1).min(last),
             Key::Backspace => return,
             Key::Enter if sel == 0 => return self.choose_map(None),
-            Key::Enter if sel == last => return self.open_form(),
+            Key::Enter if sel == last => {
+                self.want = Want::Map;
+                return self.open_form();
+            }
             Key::Enter => {
                 if self.maps[sel - 1].whole {
                     let id = self.maps[sel - 1].card.id.clone();
                     return self.choose_map(Some(id));
                 }
                 self.word = "This one isn't all here. Offer the same map on your computer, and only the rest comes over.".into();
+                self.want = Want::Map;
                 return self.open_form();
             }
             Key::Char('d' | 'D') if (1..last).contains(&sel) => {
@@ -177,7 +210,10 @@ impl Atlas {
         }
     }
 
-    fn open_form(&mut self) {
+    /// Lines of the form that matter for what is wanted.
+    fn fields(&self) -> usize { if self.want == Want::Map { FIELDS.len() } else { 2 } }
+
+    pub(crate) fn open_form(&mut self) {
         if self.far.busy() {
             self.open = Page::Getting;
             return;
@@ -188,17 +224,18 @@ impl Atlas {
         if self.form.text[3].is_empty() {
             self.form.text[3] = "1".into();
         }
-        let at = (0..2).find(|&i| self.form.text[i].is_empty()).unwrap_or(2);
+        let at = (0..2).find(|&i| self.form.text[i].is_empty()).unwrap_or(self.fields().min(3) - 1);
         self.open = Page::Form { at };
     }
 
     pub(crate) fn on_form(&mut self, key: Key, mut at: usize) {
+        let fields = self.fields();
         let text = &mut self.form.text[at];
         match key {
             Key::Up => at = at.saturating_sub(1),
-            Key::Down => at = (at + 1).min(FIELDS.len() - 1),
+            Key::Down => at = (at + 1).min(fields - 1),
             Key::Backspace if !text.is_empty() => drop(text.pop()),
-            Key::Backspace => return self.open_maps(),
+            Key::Backspace => return self.leave_form(),
             Key::Char(c) if text.chars().count() < FIELDS[at].1 && !c.is_control() => {
                 // The code comes in fours: put the gaps in.
                 if at == 1 {
@@ -221,9 +258,9 @@ impl Atlas {
                     Some((0, "Your computer's address is missing. atlas-send shows it."))
                 } else if code.len() < FIELDS[1].1 {
                     Some((1, "The code has 16 signs. atlas-send shows it."))
-                } else if !place.trim().is_empty() && !is_place(place) {
+                } else if fields > 2 && !place.trim().is_empty() && !is_place(place) {
                     Some((2, "A zip code has five digits. A place can also be like 51.5,-0.12"))
-                } else if quarter_miles.is_none() {
+                } else if fields > 2 && quarter_miles.is_none() {
                     Some((3, "Miles go from 0.25 to 10, in quarters: 0.5, 1, 2.25"))
                 } else {
                     None
@@ -232,7 +269,7 @@ impl Atlas {
                     at = field;
                     self.word = why.into();
                 } else {
-                    let wish = Wish { address: address.trim().into(), code: code.clone(), place: place.trim().into(), quarter_miles: quarter_miles.unwrap_or(4) };
+                    let wish = Wish { address: address.trim().into(), code: code.clone(), place: if fields > 2 { place.trim().into() } else { String::new() }, quarter_miles: quarter_miles.unwrap_or(4), want: self.want.clone() };
                     self.computer.clone_from(&wish.address);
                     self.order = Some(Order::Get(wish));
                     self.far = Line::Calling;
@@ -245,9 +282,27 @@ impl Atlas {
         self.open = Page::Form { at };
     }
 
+    fn leave_form(&mut self) {
+        match self.want {
+            Want::Map => self.open_maps(),
+            Want::TakeWalk => self.open = Page::Trips { sel: 0 },
+            Want::GiveWalk { .. } => self.open = if self.trip.is_some() { Page::Route } else { Page::Map },
+        }
+    }
+
     pub(crate) fn on_getting(&mut self, key: Key) {
         self.open = Page::Getting;
+        let last = self.fields().min(3) - 1;
         match (key, &self.far) {
+            // It came while another page was open.
+            (Key::Enter, Line::Walk(_)) => {
+                let far = core::mem::take(&mut self.far);
+                self.line_news(far);
+            }
+            (Key::Enter | Key::Backspace, Line::Given(_)) => {
+                self.far = Line::Idle;
+                self.leave_form();
+            }
             (Key::Enter, Line::Done(id, _)) => {
                 let id = id.clone();
                 self.far = Line::Idle;
@@ -257,18 +312,18 @@ impl Atlas {
             (Key::Backspace, far) => {
                 if far.busy() {
                     self.order = Some(Order::Stop);
-                    self.word = "Stopped. What came so far is kept.".into();
+                    self.word = if last > 1 { "Stopped. What came so far is kept." } else { "Stopped" }.into();
                     self.far = Line::Idle;
-                    self.open = Page::Form { at: 2 };
+                    self.open = Page::Form { at: last };
                 } else if matches!(far, Line::Done(..)) {
                     self.far = Line::Idle;
                     self.open_maps();
                 } else {
-                    self.open = Page::Form { at: 2 };
+                    self.open = Page::Form { at: last };
                 }
             }
             // Again, just as before.
-            (Key::Enter, Line::Failed(_) | Line::Idle) => self.on_form(Key::Enter, 2),
+            (Key::Enter, Line::Failed(_) | Line::Idle) => self.on_form(Key::Enter, last),
             _ => {}
         }
     }
@@ -332,11 +387,17 @@ impl Atlas {
     }
 
     pub(crate) fn paint_form(&mut self, at: usize) {
-        head(&mut self.page, "Get a map");
+        let title = self.form_title();
+        head(&mut self.page, title);
+        let fields = self.fields();
         let c = &mut self.page;
         let room = c.w - 2 * EDGE;
-        let mut y = PLAIN_TEXT.wrap(c, EDGE, 40, room, 3, "Start atlas-send --lan on a computer on the same network. It shows an address and a code.") + 6;
-        for (i, (name, _)) in FIELDS.iter().enumerate() {
+        let start = match self.want {
+            Want::TakeWalk => "Start atlas-send --lan walk.gpx on a computer on the same network. It shows an address and a code.",
+            _ => "Start atlas-send --lan on a computer on the same network. It shows an address and a code.",
+        };
+        let mut y = PLAIN_TEXT.wrap(c, EDGE, 40, room, 3, start) + 6;
+        for (i, (name, _)) in FIELDS.iter().enumerate().take(fields) {
             let text = &self.form.text[i];
             BOLD.text(c, EDGE, y, if i == 2 { "Zip code, if the computer should make a map" } else if i == 3 { "Miles each way, 0.25 to 10" } else { name });
             y += 16;
@@ -349,13 +410,27 @@ impl Atlas {
             }
             y += 46;
         }
-        PLAIN_TEXT.wrap(c, EDGE, y, room, 4, "Without a zip code you get the map your computer offers. With one, the computer asks zippopotam.us and OpenStreetMap for that place, so they learn it.");
-        foot(c, &["Down next line", "Enter get it", "Backspace back"]);
+        let note = match self.want {
+            Want::Map => "Without a zip code you get the map your computer offers. With one, the computer asks zippopotam.us and OpenStreetMap for that place, so they learn it.",
+            Want::TakeWalk => "The walk is put on the map that is open. If it goes by streets you get the turns too.",
+            Want::GiveWalk { .. } => "Your computer keeps the walk as a GPX file, in the folder where atlas-send was started. Other maps and watches can read it.",
+        };
+        PLAIN_TEXT.wrap(c, EDGE, y, room, 4, note);
+        foot(c, &["Down next line", if matches!(self.want, Want::GiveWalk { .. }) { "Enter send it" } else { "Enter get it" }, "Backspace back"]);
         self.say_word();
     }
 
+    fn form_title(&self) -> &'static str {
+        match self.want {
+            Want::Map => "Get a map",
+            Want::TakeWalk => "Get a walk",
+            Want::GiveWalk { .. } => "Send this walk",
+        }
+    }
+
     pub(crate) fn paint_getting(&mut self) {
-        head(&mut self.page, "Get a map");
+        let title = self.form_title();
+        head(&mut self.page, title);
         let c = &mut self.page;
         let room = c.w - 2 * EDGE;
         let bar = |c: &mut Canvas, y: i32, done: u32, of: u32| {
@@ -391,12 +466,19 @@ impl Atlas {
                 let y = TITLE.wrap(c, EDGE, 60, room, 3, title);
                 PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 3, "It is on this Precursor now, and needs no network any more.");
             }
+            Line::Walk(_) => drop(TITLE.wrap(c, EDGE, 60, room, 2, "The walk is here")),
+            Line::Given(file) => {
+                let y = TITLE.wrap(c, EDGE, 60, room, 2, "Your computer has the walk");
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 3, &format!("It is in the file {file}"));
+            }
             Line::Failed(why) => {
                 let y = TITLE.wrap(c, EDGE, 60, room, 2, "That didn't work");
                 PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 6, why);
             }
         }
         match far {
+            Line::Walk(_) => foot(c, &["Enter put it on the map"]),
+            Line::Given(_) => foot(c, &["Enter done"]),
             Line::Done(..) => foot(c, &["Enter open it", "Backspace all maps"]),
             Line::Failed(_) | Line::Idle => foot(c, &["Enter try again", "Backspace change something"]),
             _ => foot(c, &["Backspace stop"]),

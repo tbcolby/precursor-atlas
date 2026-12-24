@@ -8,7 +8,7 @@ Positions are two `i32`. On the invented islands a unit is half a metre. On a ma
 
 ## Header, 1024 bytes
 
-`ATLMAP`, version (u16), length, id, `min`, `max`, where to look first and at which zoom, the scale table, the offset and length of each of 12 sections, the levels, then title, credit and note as text. It ends with a CRC-32. A file with another version, or that fails the check, isn't opened. The rest has no checksum: every read is checked for sense, and what makes none is left out of the picture.
+`ATLMAP`, version (u16), length, id, `min`, `max`, where to look first and at which zoom, the scale table, the offset and length of each of 12 sections, the levels, then title, credit and note as text. After the note come a byte 1 and two `f64`: the longitude of `x` = 0, and the latitude of `y` = 0 as Mercator stretches it, both in degrees. Maps from before 0.6 have a 0 there, and can't take or give GPX files. The invented islands say they lie in the Atlantic, on the equator. It ends with a CRC-32. A file with another version, or that fails the check, isn't opened. The rest has no checksum: every read is checked for sense, and what makes none is left out of the picture.
 
 ## Sections
 
@@ -72,4 +72,4 @@ From reading the source of Xous 0.10.2, and from trying it in the emulator. **No
 
 `atlas-send` on a computer, `src/far.rs` on the device, and `link/` for both. One TCP connection, port 7766. The way it is encrypted is taken from the app Pocket: both ends make a new X25519 key, the shared secret is mixed with the one-time code (75 random bits, 16 signs with a check sign) by HKDF-SHA-256, and everything after that is AES-256-GCM-SIV with a counter as the nonce. The names of the ends are in the labels, so nobody can play one end's messages back to it. Someone who calls the computer without knowing the code can take one message home and try codes on it; that is why the code has 75 bits, and why it ends with the program. This way of putting published parts together is our own, and nobody outside has reviewed it.
 
-The device asks, the computer answers: what do you have; make a map of this place; bytes `at` to `at + len` of map `id`, 32 KB at a time. What isn't hidden: that these two talk, and how much, so the size of the map.
+The device asks, the computer answers: what do you have; make a map of this place; bytes `at` to `at + len` of map `id`, 32 KB at a time; the walk you were given, as GPX; keep this walk. A walk is no longer than 32 KB either way: points that say little are left out, by the computer or by the device, whichever sends it. What isn't hidden: that these two talk, and how much, so the size of the map.

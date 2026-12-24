@@ -71,6 +71,8 @@ pub struct World {
     pub title: String,
     pub credit: String,
     pub note: String,
+    /// Where on the globe (0, 0) is.
+    pub corner: Option<atlas_core::geo::Corner>,
     pub min: P,
     pub max: P,
     pub start: P,

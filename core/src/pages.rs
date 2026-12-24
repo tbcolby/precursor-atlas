@@ -9,6 +9,7 @@ use crate::canvas::{clip_line, distance, isqrt, Canvas, Rect, P};
 use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
 use crate::format::{Kind, Mode, Road};
 use crate::route::{self, wind, Route, Turn, WINDS};
+use crate::saved::Journey;
 use crate::say;
 use crate::search::name_of;
 use crate::signs;
@@ -19,7 +20,7 @@ pub(crate) const EDGE: i32 = 12;
 const ROW: i32 = 26;
 pub(crate) const TALL: i32 = 38;
 
-pub(crate) const HELP: [(&str, &[(&str, &str)]); 5] = [
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 6] = [
     ("On the map", &[
         ("Arrows", "move the map"),
         ("+ and -", "nearer and further"),
@@ -54,7 +55,19 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 5] = [
         ("F3", "lost: say which streets cross where you are"),
         ("M", "on foot, by bike or by car"),
         ("X", "the way back"),
+        ("N", "a way to somewhere else"),
+        ("S", "keep the way and give it a name"),
+        ("G", "give it to your computer as a GPX file"),
         ("", "The map can't tell where you are. It knows only what you say."),
+    ]),
+    ("Trips", &[
+        ("F1, Trips", "several stops, a round walk, and the trips you kept"),
+        ("A", "one more stop. On the map, Enter on a place offers it too."),
+        ("O", "in the best order, or in the order of the list"),
+        ("H", "back to the start at the end, or not"),
+        ("Left Right", "on the list, move a stop up and down. On the page of a round walk, make it shorter or longer."),
+        ("N", "with a round walk on the map, another one of the same length"),
+        ("", "Walks from other maps come as GPX files. On your computer: atlas-send walk.gpx --lan. Here: Trips, Get a walk."),
     ]),
     ("Other maps", &[
         ("F1, Maps", "the maps you have. Enter opens one."),
@@ -94,6 +107,8 @@ impl Atlas {
             way_line(&mut c, view, &t.route, t.journey.step as usize);
             clear.push(around(view.dot(t.route.line[0])));
             clear.push(around(view.dot(t.route.line[t.route.line.len() - 1])));
+            let stops = t.journey.stops.iter().zip(&t.ends).filter(|s| !s.0.name.is_empty());
+            clear.extend(stops.filter_map(|s| t.route.line.get(*s.1 as usize)).map(|p| around(view.dot(*p))));
         }
         let pins = self.my_pins();
         clear.extend(pins.iter().map(|&i| view.dot(self.pins[i].at)).map(|p| Rect::new(p.0 - 7, p.1 - 17, p.0 + 7, p.1 + 1)));
@@ -107,7 +122,10 @@ impl Atlas {
         if let Some(t) = &self.trip {
             let line = &t.route.line;
             ring(&mut c, view.dot(line[0]));
-            flag(&mut c, view.dot(line[line.len() - 1]));
+            if line[0] != line[line.len() - 1] {
+                flag(&mut c, view.dot(line[line.len() - 1]));
+            }
+            crate::trips::numbers(&mut c, t, |p| view.dot(p), &view.area());
         }
         for &i in pins.iter().rev() {
             pin(&mut c, view.dot(self.pins[i].at));
@@ -169,7 +187,7 @@ impl Atlas {
     /// On pages without a panel: over the last line.
     pub(crate) fn say_word(&mut self) { self.say_word_above(self.page.h - 20); }
 
-    fn say_word_above(&mut self, top: i32) {
+    pub(crate) fn say_word_above(&mut self, top: i32) {
         let word = if self.word.is_empty() { &self.trouble } else { &self.word };
         if word.is_empty() {
             return;
@@ -199,6 +217,7 @@ impl Atlas {
             Aim::Look => None,
             Aim::Start { .. } | Aim::Here { .. } => Some("Point to the start, then Enter"),
             Aim::End { .. } => Some("Point to where to go, then Enter"),
+            Aim::Stop => Some("Point to a stop, then Enter"),
         };
         let (place, line) = self.under();
         let w = self.page.w;
@@ -233,6 +252,7 @@ impl Atlas {
                 Do::Unpin => "Take the pin away",
                 Do::IAmHere => "I am here",
                 Do::Measure => "Measure from here",
+                Do::AddStop => "Add it to a trip",
                 Do::Hours(_) => "When it is open",
             };
             let y = top + 50 + i as i32 * 22;
@@ -248,8 +268,9 @@ impl Atlas {
         let Some(t) = &self.trip else { return top };
         let c = &mut self.page;
         let room = c.w - 2 * EDGE;
-        PLAIN_TEXT.text(c, EDGE, top + 10, &PLAIN_TEXT.fit(&format!("From {}", t.journey.from.name), room));
-        TITLE.text(c, EDGE, top + 23, &TITLE.fit(&format!("To {}", t.journey.to.name), room));
+        let (from, title) = crate::trips::heading(&t.journey);
+        PLAIN_TEXT.text(c, EDGE, top + 10, &PLAIN_TEXT.fit(&from, room));
+        TITLE.text(c, EDGE, top + 23, &TITLE.fit(&title, room));
         let line = format!("{}, {}, about {}", say::mode(t.route.mode), say::distance(t.route.length as u64, miles), say::time(t.route.cost));
         BOLD.text(c, EDGE, top + 43, &line);
         let next = match t.route.mode {
@@ -257,7 +278,8 @@ impl Atlas {
             Mode::Bike => "M by car",
             Mode::Car => "M on foot",
         };
-        for (row, keys) in [["Enter start", "T turns", next, "X back"], ["N new way", "C clear", "+ - closer", "F1 menu"]].iter().enumerate() {
+        let new = if t.journey.round > 0 { "N another" } else if t.journey.stops.iter().any(|s| !s.name.is_empty()) { "N the stops" } else { "N new way" };
+        for (row, keys) in [["Enter start", "T turns", next, "X back"], [new, "C clear", "S keep it", "G send it"]].iter().enumerate() {
             for (i, k) in keys.iter().enumerate() {
                 PLAIN_TEXT.text(c, EDGE + i as i32 * (room / 4 + 2), top + 62 + row as i32 * 16, k);
             }
@@ -339,13 +361,13 @@ impl Atlas {
         let s = &t.route.steps[i];
         let last = i + 1 == t.route.steps.len();
         let name = s.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
-        let (what, onto) = say::turn(s.turn, s.road, &name);
+        let (what, onto) = words(&t.journey, s, &name);
         let left: u64 = t.route.steps[i..].iter().map(|s| s.length as u64).sum();
         let time = (t.route.cost as u64 * left / t.route.length.max(1) as u64) as u32;
         let miles = self.miles;
         let then = t.route.steps.get(i + 1).map(|n| {
             let name = n.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
-            (n.turn, say::turn(n.turn, n.road, &name))
+            (n.turn, words(&t.journey, n, &name))
         });
         let c = &mut self.page;
         let (w, h) = (c.w, c.h);
@@ -376,7 +398,7 @@ impl Atlas {
                 y += 34;
             }
             let base = h - 92;
-            if y + 12 < base {
+            if y + 12 < base && s.length > 0 {
                 WIDE.text(c, EDGE, y + 10, &format!("Go {}", say::distance(s.length as u64, miles)));
             }
             c.fill(Rect::new(EDGE, base, w - 1 - EDGE, base), true);
@@ -413,6 +435,7 @@ impl Atlas {
                         Item::Measure => ("Measure", ""),
                         Item::Whole => ("See the whole map", ""),
                         Item::Maps => ("Maps: open another, or get one", ""),
+                        Item::Trips => ("Trips: stops, round walks", ""),
                         Item::Units if miles => ("Distances in kilometres", ""),
                         Item::Units => ("Distances in miles", ""),
                         Item::Help => ("Keys", ""),
@@ -420,7 +443,7 @@ impl Atlas {
                         Item::Leave => ("Leave", "F4"),
                     };
                     let c = &mut self.page;
-                    let y = 37 + i as i32 * 32;
+                    let y = 36 + i as i32 * 32;
                     chosen(c, Rect::new(4, y, c.w - 5, y + 28), i == *sel);
                     TITLE.text(c, EDGE + 14, y + 7, text);
                     PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 10, key);
@@ -451,6 +474,10 @@ impl Atlas {
                 more(c, from, rows, list.len(), 36, 36 + rows as i32 * ROW);
                 foot(c, &["Enter this one", "a letter jumps", "Backspace other street"]);
             }
+            Page::Trips { sel } => self.paint_trips(*sel),
+            Page::Plan { sel } => self.paint_plan(*sel),
+            Page::Round => self.paint_round(),
+            Page::Name { text } => self.paint_name(text),
             Page::Maps { sel } => self.paint_maps(*sel),
             Page::Remove { sel } => self.paint_remove(*sel),
             Page::Form { at } => self.paint_form(*at),
@@ -495,6 +522,7 @@ impl Atlas {
             Aim::Look => "Find",
             Aim::Start { .. } => "Start from",
             Aim::End { .. } => "Way to",
+            Aim::Stop => "Add a stop",
             Aim::Here { .. } => "You are on which street?",
         };
         head(&mut self.page, title);
@@ -568,7 +596,7 @@ impl Atlas {
         let from = first(sel, steps.len(), rows);
         for (i, s) in steps.iter().enumerate().skip(from).take(rows) {
             let name = s.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
-            let (what, mut onto) = say::turn(s.turn, s.road, &name);
+            let (what, mut onto) = words(&t.journey, s, &name);
             if s.turn == Turn::End {
                 onto.clone_from(&t.journey.to.name);
             }
@@ -577,7 +605,7 @@ impl Atlas {
             chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
             arrow(c, (25, y + 17), 10, s.turn);
             PLAIN_TEXT.text(c, 48, y + 4, &what);
-            let far = if s.turn == Turn::End { String::new() } else { say::distance(s.length as u64, miles) };
+            let far = if s.length == 0 { String::new() } else { say::distance(s.length as u64, miles) };
             BOLD.text_right(c, c.w - EDGE, y + 20, &far);
             TITLE.text(c, 48, y + 16, &TITLE.fit(&onto, c.w - 48 - EDGE - BOLD.width(&far) - 8));
         }
@@ -609,6 +637,15 @@ impl Atlas {
         let c = &mut self.page;
         more(c, from, rows, mine.len(), 36, 36 + rows as i32 * ROW);
         foot(c, &["Enter see it", "Backspace the map"]);
+    }
+}
+
+/// What to do at a step, and the road or the place it leads to.
+fn words(j: &Journey, s: &route::Step, name: &str) -> (String, String) {
+    match s.turn {
+        Turn::Stop(n) => ("You are at a stop".into(), j.stops.iter().filter(|s| !s.name.is_empty()).nth(n as usize).map(|s| s.name.clone()).unwrap_or_default()),
+        Turn::Start(w) if !j.line.is_empty() => (format!("Go {} along", WINDS[w as usize & 7]), "the line on the map".into()),
+        _ => say::turn(s.turn, s.road, name),
     }
 }
 
@@ -797,6 +834,12 @@ fn arrow(c: &mut Canvas, at: P, r: i32, turn: Turn) {
             let style: Style = if r > 14 { WIDE } else { BOLD };
             let text = format!("{n}");
             style.text_centre(c, at.0 + 1, at.1 - style.rise() + style.capital() / 2, &text);
+        }
+        Turn::Stop(n) => {
+            c.disc(at, 2 * r + 1, true);
+            let style: Style = if r > 14 { WIDE } else { BOLD };
+            let text = format!("{}", n + 1);
+            style.text_light(c, at.0 - style.width(&text) / 2 + 1, at.1 - style.rise() + style.capital() / 2, &text);
         }
         Turn::End => {
             c.disc(at, 2 * r + 1, true);

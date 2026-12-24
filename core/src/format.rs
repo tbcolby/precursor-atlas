@@ -5,6 +5,7 @@
 //! here may panic.
 
 use crate::canvas::P;
+use crate::geo::Corner;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -367,6 +368,8 @@ pub struct Header {
     /// Who made the data. On screen whenever the map is about itself.
     pub credit: String,
     pub note: String,
+    /// Where on the globe the point (0, 0) is, for GPX. Maps from before 0.6 don't say.
+    pub corner: Option<Corner>,
 }
 
 impl Header {
@@ -399,6 +402,11 @@ impl Header {
             }
             b.push(n as u8);
             b.extend(&s.as_bytes()[..n]);
+        }
+        if let Some(c) = self.corner {
+            b.push(1);
+            b.extend(c.west.to_le_bytes());
+            b.extend(c.top.to_le_bytes());
         }
         b.resize(HEADER - 4, 0);
         let sum = crc32(&b);
@@ -441,6 +449,10 @@ impl Header {
         h.title = t.text()?.into();
         h.credit = t.text()?.into();
         h.note = t.text()?.into();
+        if t.u8() == Some(1) {
+            let mut f = || t.bytes(8).and_then(|b| b.try_into().ok()).map(f64::from_le_bytes);
+            h.corner = f().zip(f()).map(|(west, top)| Corner { west, top }).filter(Corner::makes_sense);
+        }
         Some(h)
     }
 

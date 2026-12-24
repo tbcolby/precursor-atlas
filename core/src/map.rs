@@ -47,6 +47,8 @@ impl Source for Vec<u8> {
 const PAGE: usize = 4096;
 /// Pages kept for search, routes and tables: 40 KB.
 const PAGES: usize = 8;
+/// The same while a way is looked for, and no tiles are held.
+const MOST_PAGES: usize = 12;
 /// Bytes of tiles kept. A screen in the middle of a town needs about this much.
 const TILE_BYTES: usize = 48 * 1024;
 
@@ -84,6 +86,8 @@ pub struct Map {
     pages: Vec<Page>,
     tiles: Vec<Kept>,
     clock: u32,
+    /// No pictures of the ground are wanted, so pages may have their room.
+    searching: bool,
     pub reads: Reads,
 }
 
@@ -97,7 +101,7 @@ impl Map {
         if source.size() < header.length {
             return Err("Part of this map is missing.");
         }
-        Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, reads: Reads::default() })
+        Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, searching: false, reads: Reads::default() })
     }
 
     /// A whole file from elsewhere: every byte of it is checked first.
@@ -155,6 +159,12 @@ impl Map {
                 Tile { bytes: bytes.into(), origin, sea: false }
             }
         };
+        // A search is over: its pages go.
+        if core::mem::take(&mut self.searching) && self.pages.len() > PAGES {
+            self.pages.sort_by_key(|p| core::cmp::Reverse(p.used));
+            self.pages.truncate(PAGES);
+            self.pages.shrink_to_fit();
+        }
         let mut total = n + self.tiles.iter().map(|k| k.tile.bytes.len() + 48).sum::<usize>();
         while total > TILE_BYTES && !self.tiles.is_empty() {
             let old = (0..self.tiles.len()).min_by_key(|&i| self.tiles[i].used).unwrap_or(0);
@@ -203,7 +213,7 @@ impl Map {
         let at = number * PAGE as u32;
         let n = self.header.length.saturating_sub(at).min(PAGE as u32) as usize;
         // The oldest page's memory is used again.
-        let mut bytes = if self.pages.len() < PAGES {
+        let mut bytes = if self.pages.len() < if self.searching { MOST_PAGES } else { PAGES } {
             Vec::with_capacity(PAGE)
         } else {
             let old = (0..self.pages.len()).min_by_key(|&i| self.pages[i].used)?;
@@ -222,6 +232,12 @@ impl Map {
 
     /// Let go of the pictures of the ground: they are read again when they are needed.
     pub fn forget_tiles(&mut self) { self.tiles = Vec::new(); }
+
+    /// The same, and more pages are kept until the next picture: ways are looked for.
+    pub fn for_ways(&mut self) {
+        self.forget_tiles();
+        self.searching = true;
+    }
 
     /// Let go of what is kept.
     pub fn forget(&mut self) {

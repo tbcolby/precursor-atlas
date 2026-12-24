@@ -1,5 +1,14 @@
 # What's new
 
+## 0.6.0: Trips
+
+- F1, Trips, Several stops: up to ten places, put in the best order and walked in one go, there and back or to the last. Enter on any place of the map adds it as a stop. At each stop the page for walking says so.
+- F1, Trips, A round walk: say how long, and Atlas finds a loop by streets and paths that walks as little as it can twice. N shows another.
+- S keeps a way with a name of your own, up to 20 trips. They are saved with their map.
+- GPX files in and out. `atlas-send walk.gpx --lan` hands over a walk that someone recorded or drew; it follows the streets of your map where it can, and is drawn as a line where it can't. G on a way gives it to your computer as a GPX file.
+- If you are lost on a trip, the new way still goes by the stops that are left.
+- GPX needs a map made by 0.6 or later: older ones don't say where on the globe they are.
+
 ## 0.5.0: What's near, and open
 
 - F1, What's near: water to drink, toilets, something to eat, groceries, chemists, doctors, stations, money and benches, each with the nearest one and how far it is.

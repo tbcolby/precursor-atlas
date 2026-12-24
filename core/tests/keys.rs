@@ -2,7 +2,7 @@
 
 use atlas_core::atlas::{Action, Atlas, ORLOCK};
 use atlas_core::map::{Map, Source};
-use atlas_core::maps::{Line, Order, Wish};
+use atlas_core::maps::{Line, Order, Want, Wish};
 use atlas_core::saved::{LoadError, Pin, Saved, MOST_PINS, VERSION};
 use atlas_core::shelf::{Card, Kept, PIECE};
 use precursor_appkit_core::keys::Key;
@@ -66,6 +66,12 @@ fn any_keys_at_all() {
         let mut a = Atlas::new(WIDE, HIGH, None);
         let mut glass = vec![false; (WIDE * HIGH) as usize];
         a.clock((d.upto(3) > 0).then(|| 1_798_000_000 + d.upto(1 << 20) as u64));
+        if seed % 3 == 1 {
+            // To the pages of trips, which chance seldom finds.
+            press_all(&mut a, &[Key::Enter, Key::F(1)]);
+            press_all(&mut a, &[Key::Down; 8]);
+            a.on_key(Key::Enter);
+        }
         for n in 0..250 {
             if a.on_key(key(&mut d)) == Action::Leave {
                 a.repaint();
@@ -73,7 +79,9 @@ fn any_keys_at_all() {
             if a.order().is_some() || d.upto(30) == 0 {
                 a.shelf((d.upto(9) > 0).then(|| (0..d.upto(40)).map(|i| kept(&format!("{i:08x}"), "Some name or other of a map that is long", i as u32 % 4)).collect()));
                 let (done, of) = (d.upto(9) as u32, d.upto(9) as u32);
-                a.line_news(match d.upto(5) {
+                a.line_news(match d.upto(7) {
+                    5 => Line::Walk(["<gpx><trk>", GARDEN][d.upto(2)].into()),
+                    6 => Line::Given("n".repeat(d.upto(200))),
                     0 => Line::Working("w".repeat(d.upto(300))),
                     1 => Line::Getting { done, of },
                     2 => Line::Checking { done: u32::MAX - done, of },
@@ -148,7 +156,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json"), include_str!("saves/0.6.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -158,6 +166,10 @@ fn old_and_strange_saves() {
     let mut a = Atlas::new(WIDE, HIGH, None);
     a.load(serde_json::from_str(&old.replace("MAP", &id)).unwrap()).unwrap();
     let s = a.to_saved();
+    if old.contains("trips") {
+        assert_eq!((s.trips.len(), s.trips[1].journey.line.len(), s.plan.len(), s.home), (2, 3, 2, true));
+        assert_eq!(s.journey.as_ref().unwrap().stops.len(), 2);
+    }
     assert_eq!(s.elsewhere.len(), old.matches("elsewhere").count());
     assert_eq!((s.shift, s.miles, s.mode, s.here, s.pins.len()), (4, true, 1, Some((13000, 17000)), 2));
     assert_eq!(s.journey.unwrap().step, 2);
@@ -200,9 +212,133 @@ fn old_and_strange_saves() {
 fn older() -> Map {
     let mut h = atlas_core::format::Header::read(ORLOCK).unwrap();
     h.sections[10..].fill((0, 0));
+    h.corner = None;
     let mut b = h.write();
     b.extend(&ORLOCK[1024..]);
     Map::open(Box::new(b)).unwrap()
+}
+
+/// A line along no street at all, with a place on it.
+const GARDEN: &str = "<gpx><wpt lat='-0.05' lon='-24.95'><name>Bench</name></wpt><trk><name>Over the lawn</name><trkseg><trkpt lat='-0.05' lon='-24.95'/><trkpt lat='-0.0502' lon='-24.9501'/><trkpt lat='-0.0504' lon='-24.9497'/></trkseg></trk></gpx>";
+
+fn to_trips(a: &mut Atlas) {
+    a.on_key(Key::F(1));
+    press_all(a, &[Key::Down; 8]);
+    a.on_key(Key::Enter);
+}
+
+fn add(a: &mut Atlas, name: &str) {
+    a.on_key(Key::Char('a'));
+    press(a, name);
+    a.on_key(Key::Enter);
+}
+
+#[test]
+fn a_trip_with_stops_kept_and_walked() {
+    let mut a = app();
+    to_trips(&mut a);
+    a.on_key(Key::Enter);
+    let empty = see(&mut a);
+    // One place is no trip.
+    a.on_key(Key::Enter);
+    assert!(a.to_saved().journey.is_none());
+    for n in ["tansy quay sta", "library", "museum", "market"] {
+        add(&mut a, n);
+    }
+    assert!(see(&mut a) != empty);
+    assert_eq!(a.to_saved().plan.len(), 4);
+    a.on_key(Key::Char('h'));
+    a.on_key(Key::Enter);
+    let j = a.to_saved().journey.expect("a way");
+    assert_eq!((j.stops.len(), j.from.name.as_str(), j.from.at), (3, "Tansy Quay Station", j.to.at));
+    // The order one chooses is never better than the one Atlas finds.
+    let best = a.route_length().unwrap();
+    for left in 1..4 {
+        a.on_key(Key::Char('n'));
+        press_all(&mut a, &[Key::Up; 9]);
+        press_all(&mut a, &vec![Key::Down; left]);
+        a.on_key(if left == 1 { Key::Right } else { Key::Left });
+        a.on_key(Key::Enter);
+        assert!(a.route_length().unwrap() + best / 100 >= best, "{left}");
+    }
+    // Kept, found again after a restart, and walked: it halts at each stop.
+    a.on_key(Key::Char('s'));
+    press_all(&mut a, &vec![Key::Backspace; j.to.name.chars().count()]);
+    press(&mut a, "Errands");
+    a.on_key(Key::Enter);
+    let s = a.to_saved();
+    assert_eq!((s.trips.len(), s.trips[0].journey.name.as_str()), (1, "Errands"));
+    let mut b = Atlas::new(WIDE, HIGH, None);
+    b.load(serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap()).unwrap();
+    assert_eq!(b.to_saved(), s);
+    to_trips(&mut b);
+    press_all(&mut b, &[Key::Down, Key::Down, Key::Enter, Key::Char('c')]);
+    assert!(b.to_saved().journey.is_none());
+    to_trips(&mut b);
+    press_all(&mut b, &[Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(b.to_saved().journey.map(|j| (j.name, j.stops.len())), Some(("Errands".into(), 3)));
+    b.on_key(Key::Enter);
+    let mut n = 0;
+    while b.to_saved().journey.is_some() {
+        b.on_key(Key::Enter);
+        b.draw(|_, _| {});
+        n += 1;
+        assert!(n < 400, "it never ends");
+    }
+    assert!(n > 10);
+    // And taken away.
+    to_trips(&mut b);
+    press_all(&mut b, &[Key::Down, Key::Down, Key::Char('d')]);
+    assert!(b.to_saved().trips.is_empty());
+}
+
+#[test]
+fn round_walks_from_the_keys() {
+    let mut a = app();
+    to_trips(&mut a);
+    press_all(&mut a, &[Key::Down, Key::Enter, Key::Right, Key::Left, Key::Left, Key::Enter]);
+    let first = a.to_saved().journey.expect("a round walk");
+    assert!(first.from.at == first.to.at && first.round > 0 && !first.stops.is_empty());
+    let long = a.route_length().unwrap();
+    assert!(long.abs_diff(first.round) * 2 <= first.round, "{long} for {}", first.round);
+    a.on_key(Key::Char('n'));
+    let second = a.to_saved().journey.unwrap();
+    assert!(second.stops != first.stops && second.round == first.round);
+}
+
+#[test]
+fn a_walk_as_gpx_out_and_in() {
+    let mut a = app();
+    assert!(a.trip_gpx().is_err() && a.take_gpx("hello").is_err());
+    to_trips(&mut a);
+    a.on_key(Key::Enter);
+    for n in ["tansy quay sta", "museum", "library"] {
+        add(&mut a, n);
+    }
+    a.on_key(Key::Enter);
+    let long = a.route_length().unwrap();
+    let (_, text) = a.trip_gpx().unwrap();
+    let mut b = app();
+    b.take_gpx(&text).unwrap();
+    // By the streets, not a line over the roofs, with the stop where it was.
+    let j = b.to_saved().journey.unwrap();
+    assert_eq!(j.from.name, "Tansy Quay Station");
+    assert!(j.line.is_empty() && j.stops.iter().filter(|s| !s.name.is_empty()).count() == 1);
+    assert!(b.route_length().unwrap().abs_diff(long) * 20 < long);
+    // A line that no street follows is shown as it is, and survives a restart.
+    b.take_gpx(GARDEN).unwrap();
+    let s = b.to_saved();
+    assert!(s.journey.as_ref().is_some_and(|j| j.line.len() == 3 && j.name == "Over the lawn"));
+    let mut c = Atlas::new(WIDE, HIGH, None);
+    c.load(serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap()).unwrap();
+    assert_eq!(c.to_saved(), s);
+    // Somewhere else in the world, nothing changes.
+    let far = GARDEN.replace("-24.9", "12.4");
+    assert!(b.take_gpx(&far).is_err());
+    assert_eq!(b.to_saved(), s);
+    // A map from before says why it can't.
+    let mut o = Atlas::new(WIDE, HIGH, Some(older()));
+    assert!(o.take_gpx(&text).unwrap_err().contains("0.6"));
 }
 
 fn see(a: &mut Atlas) -> Vec<bool> {
@@ -393,7 +529,7 @@ fn choosing_getting_and_deleting_maps() {
     assert_eq!(a.order(), None);
     press(&mut a, "pqrsxxx");
     press_all(&mut a, &[Key::Enter]);
-    let plain = Wish { address: "192.168.1.20".into(), code: "ABCD EFGH JKMN PQRS".into(), place: String::new(), quarter_miles: 4 };
+    let plain = Wish { address: "192.168.1.20".into(), code: "ABCD EFGH JKMN PQRS".into(), place: String::new(), quarter_miles: 4, want: Want::Map };
     assert_eq!(a.order(), Some(Order::Get(plain.clone())));
     // It fails; change the place; it works; open it.
     assert!(a.line_news(Line::Failed("No.".into())));

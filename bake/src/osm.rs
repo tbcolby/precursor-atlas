@@ -639,6 +639,8 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
         title: title.into(),
         credit: CREDIT.into(),
         note: NOTE.into(),
+        // To a tenth of a millimetre: beyond that the two kinds of files disagree.
+        corner: Some([raw.frame.west, raw.frame.top].map(|v| (v * 1e9).round() / 1e9)).map(|[west, top]| atlas_core::geo::Corner { west, top }),
         min,
         max,
         start: (max.0 / 2, max.1 / 2),

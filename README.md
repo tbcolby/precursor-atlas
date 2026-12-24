@@ -11,6 +11,7 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 - **Find**: type a few letters. The nearest comes first, one wrong letter is forgiven, two words work in any order, and `library` or `pub` finds what a place is. `14 mill lane` finds a house; if that number isn't on the map you get the place between its neighbours, marked "about there".
 - **What's near**: water, toilets, something to eat, groceries, chemists, doctors, stations, money, benches. The nearest first, with "open till 18:00" where the map knows the hours. O leaves only what is open, left and right ask about another hour. If nobody knows the hours, it says that.
 - **Ways** on foot, by bike or by car. One way streets and forbidden turns are kept to (on foot neither counts).
+- **Trips**: up to ten stops in the best order, walked in one go. A round walk of the length you say, and N for another. Trips can be kept, and walks go in and out as GPX files.
 - **Walking**: the next turn in large letters, with a picture of the corner as you see it coming. Enter at each corner.
 - **Where am I?** The map can't tell: Precursor has no satellite receiver. You say so, most easily by the names of two streets that cross. Lost on the way? F3, two streets, and the way starts from there.
 - **Your own maps**: type a zip code and some miles, and `atlas-send` on your computer fetches that place, makes the map and sends it over. Change between maps on the page Maps.
@@ -33,6 +34,12 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 | | `O`, left and right, `N` | Only what is open; an hour earlier or later; now |
 | Way | Enter | Start walking |
 | | `T` `M` `X` `N` `C` | Turns, next way to travel, the way back, a new way, clear |
+| | `S` `G` | Keep it with a name, give it to your computer as GPX |
+| Trips | Enter, `D` | Open, delete |
+| Several stops | `A` `D` | Add a stop, take one out |
+| | `O` `H` | Best order or your own; back to the start or not |
+| | left and right | Move a stop up or down the list |
+| A round walk | left and right, `M`, Enter | Its length, on foot or by bike, find one |
 | Walking | Enter or right | I'm at the corner: next turn |
 | | left | The corner before |
 | | `T`, F3 | Turns, lost |
@@ -41,7 +48,7 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 
 ## Storage
 
-Dictionary `atlas` in the PDDB, key `state`: where you looked, your pins, the way you are on, where you said you are. It is saved a few seconds after the last key, when another app comes to the front, and on leaving. Pins remember which map they are on. A save that is damaged is copied to `state.damaged` before a new one is written. One from a newer version is left alone, and nothing is saved until the app is updated. Your pins are as private as the basis they are in.
+Dictionary `atlas` in the PDDB, key `state`: where you looked, your pins, your trips, the way you are on, where you said you are. It is saved a few seconds after the last key, when another app comes to the front, and on leaving. Pins remember which map they are on. A save that is damaged is copied to `state.damaged` before a new one is written. One from a newer version is left alone, and nothing is saved until the app is updated. Your pins are as private as the basis they are in.
 
 Maps are in the dictionary `atlas.maps`, in the basis that was opened last when they came. **The key `state` names the map you had open and keeps your place on every map, and it stays in the basis where it was first written.** To hide that you have a map of some place, open your secret basis before you use Atlas for the first time.
 
@@ -54,10 +61,13 @@ cd send
 cargo run --release -- --zip 12345 --miles 1 --lan    # look up, fetch, make, offer
 cargo run --release -- --at 51.5,-0.12 --lan          # any place, 1 mile each way
 cargo run --release -- town.map --lan                 # a map you made yourself
+cargo run --release -- walk.gpx --lan                 # a walk for the map that is on the Precursor
 cargo run --release -- --lan                          # wait for a zip code typed on the Precursor
 ```
 
 It shows an address and a code. On the Precursor: F1, Maps, Get a map from your computer, and type both. With a zip code (or `51.5,-0.12`) and miles in the lines below, the computer makes that map first. Miles go from 0.25 to 10 each way. Past 3 miles, buildings and house numbers are left out.
+
+Walks: F1, Trips, Get a walk takes the file you named. G on a way, on the Precursor, puts it as a GPX file into the folder where `atlas-send` runs. It never writes over a file that is there.
 
 **Who learns what.** The zip code goes to api.zippopotam.us, and the square around it to overpass-api.de, a server of OpenStreetMap. Both see your network's address. Nothing else is sent, and nothing at all until you ask for a place. With a file you made yourself nobody is asked. Without `--lan` only the same computer can reach the program. The map crosses your network encrypted. How, and how it is stored: [MAPFILE.md](MAPFILE.md).
 
@@ -89,11 +99,13 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - 1,050 ways between random places on the big island cost exactly what a plain search over every street finds, and none breaks a one way street. They look at 45 of 14,765 crossings on average.
 - 1,000 random views: no two names touch, none leaves the screen, and no ink lies outside a name's box.
 - 600 names looked up as written, 535 with a wrong letter.
-- The app takes 285 KB of heap at its worst moment on the big island, while the way across it is worked out included (counted on a 64-bit computer).
+- The app takes 289 KB of heap at its worst moment on the big island: ten stops all over it, put in order and joined (counted on a 64-bit computer).
 - The same data as `.osm` and `.osm.pbf` gives the same map to the byte; the packed test files are written by a separate program. A part of a map has the same ground under it as the whole, point by point. 13,000 broken files are refused or read, and never stop the program.
 - The program `atlas-send` itself, over a real connection on one computer: a zip code asked for from the other end becomes a map there. A stand-in for `curl` gives the answers, good and bad. Copies broken off at every step, damaged storage, wrong codes and changed bytes.
 - `bake/fixtures/mess.osm`: what goes wrong in real data, once each, and a wood of 200,000 points with 300 clearings.
 - What is near, 400 times, against a look at everything on the big island. Opening hours of 200 random weeks, minute by minute, against the plainest way to say what they mean, and 24 ways of writing them that must not be guessed at.
+- The best order of 2 to 7 random stops costs the same as the best of all orders tried one by one. Round walks asked for 68 times on Orlock, 1.5 to 12 km: 61 found, 13% off the length asked for on average, half of them walk less than 18% of it twice, and none takes a ferry.
+- 34 ways, thinned and moved a little to the side as a recording would be, are followed by the same streets. A drawn line, cut and thinned files, and files that aren't GPX.
 - In the emulator, from typing a zip code to looking at the map: 1, 5 and 20 MB, and the last one deleted again. The computer's part was played by a second program in the same emulator, with a made-up map, so no real network was crossed. For 20 MB Xous's network service had to be mended first: as it is, its time limits don't work while nothing comes in, and calling again a program on the same device hangs. Atlas gives up on such a call after a minute.
 - Random keys on every page, damaged maps, storage that stops answering, damaged and future saves.
 
@@ -106,6 +118,8 @@ On a computer a step of the map takes about 15 million instructions and some 4,0
 - Zip codes are those of the United States.
 - A page in a browser can't call a computer; there, maps come from the page's own button.
 - Times are guesses from the kind of road. No hills, no traffic, no timetables. On foot and by bike, quiet streets count as a little shorter than busy ones, so the way isn't always the shortest.
+- A round walk is a loop of about the length you asked for, not the prettiest one: Atlas doesn't know what is pretty. In a small village there may be none. A trip has ten stops at most.
+- A walk from a GPX file loses its times and heights. One that leaves the map is cut to its first stretch on it.
 - Opening hours are as good as what people wrote down in OpenStreetMap, and as old as your map. Rules for seasons, school holidays or "by appointment" aren't worked out; they are shown as written. Public holidays are mentioned, not known. The clock is the device's: if it isn't set, you choose the hour. Maps made before 0.5 have no list of what is near.
 - Turns that are forbidden by way of a whole street, not a corner, are not known. Nor are rules that hold only at certain hours, gates and bollards. A street for residents only counts as open.
 - The search knows letters with European accents. Other scripts can be neither typed nor shown: what has no other name and no number there stays without one.
