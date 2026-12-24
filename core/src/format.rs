@@ -595,14 +595,15 @@ pub fn each_height(data: &[u8], origin: P, q: u8, mut f: impl FnMut(P, i32)) {
     }
 }
 
-/// The names in a tile. Number 1 is the first.
-pub fn names(data: &[u8]) -> Vec<&str> {
+/// Name number `n` of a tile. The first is number 1, and 0 is none. Those before it are
+/// passed over without a look at their letters.
+pub fn name(data: &[u8], n: u32) -> Option<&str> {
     let mut t = Take::new(data);
-    let mut out = Vec::new();
-    while let Some(s) = t.text() {
-        out.push(s);
+    for _ in 1..n {
+        let long = t.u8()? as usize;
+        t.bytes(long)?;
     }
-    out
+    if n == 0 { None } else { t.text() }
 }
 
 /// For writing the same.

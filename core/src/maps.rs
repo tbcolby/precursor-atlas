@@ -9,10 +9,10 @@ use precursor_appkit_core::keys::Key;
 
 use crate::atlas::{Atlas, Page, ORLOCK};
 use crate::canvas::{Canvas, Rect};
-use crate::font::{BOLD, HUGE, PLAIN_TEXT, TITLE};
+use crate::font::{self, BOLD, HUGE, PLAIN_TEXT, TITLE};
 use crate::format::Header;
 use crate::pace;
-use crate::pages::{chosen, field, first, foot, head, more, EDGE, TALL};
+use crate::pages::{chosen, field, first, foot, head, more, EDGE, tall};
 use crate::say;
 use crate::shelf::Kept;
 
@@ -45,7 +45,7 @@ pub enum Want {
 pub struct Wish {
     pub address: String,
     pub code: String,
-    /// A zip code, or a latitude and longitude. Empty: what the computer offers.
+    /// Up to four zip codes, or a latitude and longitude. Empty: what the computer offers.
     pub place: String,
     pub quarter_miles: u32,
     pub want: Want,
@@ -289,7 +289,7 @@ impl Atlas {
                 } else if code.len() < FIELDS[1].1 {
                     Some((1, "The code has 16 signs. atlas-send shows it."))
                 } else if fields > 2 && !place.trim().is_empty() && !is_place(place) {
-                    Some((2, "A zip code has five digits. A place can also be like 51.5,-0.12"))
+                    Some((2, "A zip code has five digits. Up to four fit here. A place can also be like 51.5,-0.12"))
                 } else if fields > 2 && quarter_miles.is_none() {
                     Some((3, "Miles go from 0.25 to 10, in quarters: 0.5, 1, 2.25"))
                 } else {
@@ -372,15 +372,15 @@ impl Atlas {
         let own = island();
         let n = self.maps.len() + 2;
         let c = &mut self.page;
-        let rows = ((c.h - 36 - 40) / TALL) as usize;
+        let rows = ((c.h - 36 - 40) / tall()) as usize;
         let from = first(sel, n, rows);
         for i in from..n.min(from + rows) {
-            let y = 36 + (i - from) as i32 * TALL;
-            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            let y = 36 + (i - from) as i32 * tall();
+            chosen(c, Rect::new(4, y, c.w - 5, y + tall() - 3), i == sel);
             let (title, line, is_open) = if i == 0 {
                 (own.title.clone(), "Invented. It comes with the app.".to_string(), open == island_id())
             } else if i == n - 1 {
-                ("Get a map from your computer".into(), "Any place, from the program atlas-send".into(), false)
+                ("Get a map from your computer".into(), "Any place, by atlas-send".into(), false)
             } else {
                 let k = &self.maps[i - 1];
                 let line = if k.whole {
@@ -399,7 +399,7 @@ impl Atlas {
             TITLE.text(c, EDGE + 6, y + 3, &TITLE.fit(&title, c.w - 2 * EDGE - 20 - BOLD.width(mark)));
             PLAIN_TEXT.text(c, EDGE + 6, y + 20, &PLAIN_TEXT.fit(&line, c.w - 2 * EDGE - 12));
         }
-        more(c, from, rows, n, 36, 36 + rows as i32 * TALL);
+        more(c, from, rows, n, 36, 36 + rows as i32 * tall());
         if self.shelf_silent {
             PLAIN_TEXT.text(c, EDGE, c.h - 32, "Storage can't be read right now. Come back in a moment.");
         }
@@ -437,7 +437,7 @@ impl Atlas {
         let mut y = PLAIN_TEXT.wrap(c, EDGE, 40, room, 3, start) + 6;
         for (i, (name, _)) in FIELDS.iter().enumerate().take(fields) {
             let text = &self.form.text[i];
-            BOLD.text(c, EDGE, y, if i == 2 { "Zip code, if the computer should make a map" } else if i == 3 { "Miles each way, 0.25 to 10" } else { name });
+            BOLD.text(c, EDGE, y, if i == 2 { if font::is_big() { "Zip code, for a new map" } else { "Zip code, if the computer should make a map" } } else if i == 3 { "Miles each way, 0.25 to 10" } else { name });
             y += 16;
             if i == at {
                 field(c, y, text);
@@ -449,7 +449,7 @@ impl Atlas {
             y += 46;
         }
         let note = match self.want {
-            Want::Map => "Without a zip code you get the map your computer offers. With one, the computer asks zippopotam.us and OpenStreetMap for that place, so they learn it.",
+            Want::Map => "Several zip codes make one map. Without any you get the one your computer offers. Zip codes go to zippopotam.us and OpenStreetMap.",
             Want::TakeWalk => "The walk is put on the map that is open. If it goes by streets you get the turns too.",
             Want::GiveWalk { .. } => "Your computer keeps the walk as a GPX file, in the folder where atlas-send was started. Other maps and watches can read it.",
         };
@@ -499,7 +499,7 @@ impl Atlas {
             }
             Line::Checking { done, of, left, .. } => {
                 let y = TITLE.wrap(c, EDGE, 60, room, 2, "It is all here. You can use it now.");
-                PLAIN_TEXT.text(c, EDGE, y + 10, "Atlas reads it once more, to be sure of every byte.");
+                let y = PLAIN_TEXT.wrap(c, EDGE, y + 10, room, 2, "Atlas reads it once more, to be sure of every byte.") - 23;
                 bar(c, y + 30, *done, *of);
                 BOLD.text(c, EDGE, y + 58, &pace::words(*left));
                 PLAIN_TEXT.wrap(c, EDGE, y + 82, room, 4, "This goes on while you look at the map. Until it is done, a street could be missing or wrong. If a part is damaged, the map is closed and you are told.");
@@ -536,7 +536,8 @@ fn is_place(s: &str) -> bool {
         let n = n.trim().trim_start_matches('-');
         !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') && n.matches('.').count() <= 1 && n != "."
     };
-    s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit()) || s.split_once(',').is_some_and(|(a, b)| number(a) && number(b))
+    let zips = s.starts_with(|c: char| c.is_ascii_digit()) && s.split([' ', ',']).filter(|z| !z.is_empty()).all(|z| z.len() == 5 && z.bytes().all(|b| b.is_ascii_digit()));
+    zips || s.split_once(',').is_some_and(|(a, b)| number(a) && number(b))
 }
 
 #[test]
@@ -544,5 +545,5 @@ fn miles_and_places() {
     for (t, q) in [("1", Some(4)), ("0.25", Some(1)), (".5", Some(2)), ("10", Some(40)), ("2.75", Some(11)), ("0", None), ("11", None), ("1.3", None), ("", None), ("-1", None), ("99999999999", None)] {
         assert_eq!(quarters(t), q, "{t}");
     }
-    assert!(is_place("12345") && is_place("51.5, -0.12") && !is_place("1234") && !is_place("a,b") && !is_place("1.2.3,4"));
+    assert!(is_place("12345") && is_place("12345 12346,12347") && !is_place(",") && !is_place("12345 1") && is_place("51.5, -0.12") && !is_place("1234") && !is_place("a,b") && !is_place("1.2.3,4"));
 }

@@ -18,15 +18,18 @@ use atlas_send::web::Web;
 const FENNEL: &str = include_str!("../../bake/fixtures/fennel.osm");
 const ZIP: &str = r#"{"post code": "00000", "country": "Nowhere", "places": [{"place name": "Little Fennel", "longitude": "-29.99", "latitude": "50.005"}]}"#;
 
+/// Three kilometers further west.
+const SECOND: &str = r#"{"places": [{"place name": "Fennel Parva", "longitude": "-30.032", "latitude": "50.005"}]}"#;
+
 /// A `curl` that answers from files beside it and writes down what it was asked.
 fn fake(name: &str, zip: (&str, u32), streets: (&str, u32), exit: i32) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    for (f, text) in [("zip", format!("{}\n{}", zip.0, zip.1)), ("streets", format!("{}\n{}", streets.0, streets.1)), ("asked", String::new())] {
+    for (f, text) in [("zip", format!("{}\n{}", zip.0, zip.1)), ("streets", format!("{}\n{}", streets.0, streets.1)), ("asked", String::new()), ("zip2", format!("{SECOND}\n200"))] {
         std::fs::write(dir.join(f), text).unwrap();
     }
     let script = format!(
-        "#!/bin/sh\nD=$(dirname \"$0\")\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$D/asked\"; done\ncase \"$*\" in\n*overpass*) cat >> \"$D/asked\"; cat \"$D/streets\";;\n*) cat \"$D/zip\";;\nesac\nexit {exit}\n"
+        "#!/bin/sh\nD=$(dirname \"$0\")\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$D/asked\"; done\ncase \"$*\" in\n*overpass*) cat >> \"$D/asked\"; cat \"$D/streets\";;\n*/00001) cat \"$D/zip2\";;\n*) cat \"$D/zip\";;\nesac\nexit {exit}\n"
     );
     let curl = dir.join("curl");
     std::fs::write(&curl, script).unwrap();
@@ -50,6 +53,24 @@ fn a_zip_code_becomes_a_map() {
     assert!(a.contains("[bbox:50.00138,-29.99562,50.00862,-29.98438]"), "{a}");
     let home = std::env::var("USER").unwrap_or("nobody at all".into());
     assert!(!a.contains(&home));
+}
+
+#[test]
+fn a_few_zip_codes_become_one_map() {
+    let curl = fake("few", (ZIP, 200), (FENNEL, 200), 0);
+    let web = Web { curl: curl.clone() };
+    let mut said = Vec::new();
+    let (map, _) = make(&web, &Place::parse("00000 00001, 00000").unwrap(), 0.25, &mut |w| said.push(w)).unwrap();
+    assert_eq!(Map::whole(map).unwrap().header.title, "Little Fennel and Fennel Parva");
+    assert!(said.len() == 4 && said[2].contains("1.18 miles each way"), "{said:?}");
+    // A quarter of a mile past both, west and east.
+    let a = asked(&curl);
+    let square: Vec<f64> = a.split("[bbox:").nth(1).unwrap().split(']').next().unwrap().split(',').map(|n| n.parse().unwrap()).collect();
+    assert!((square[1] + 30.032 + 0.00562).abs() < 1e-4 && (square[3] + 29.99 - 0.00562).abs() < 1e-4, "{square:?}");
+    let e = make(&web, &Place::parse("00000,00001").unwrap(), 9.5, &mut |_| {}).unwrap_err();
+    assert!(e.contains("too far apart") && e.contains("fewer miles"), "{e}");
+    assert!(Place::parse("00000 00001 00002 00003 00004").unwrap_err().contains("4 zip codes"));
+    assert!(Place::parse("00000 1").is_err());
 }
 
 #[test]

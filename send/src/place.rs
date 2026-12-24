@@ -1,4 +1,4 @@
-//! From a zip code, or a place on the globe, to a finished map.
+//! From a zip code, several of them, or a place on the globe, to a finished map.
 
 use atlas_bake::{import, Cut, Summary};
 
@@ -7,18 +7,28 @@ use crate::web::{Web, NOT_THERE};
 const KM: f64 = 1.609_344;
 /// Past this many miles buildings and house numbers are left out: too much to ask for.
 const DETAIL: f64 = 3.0;
+/// As many as the line on the device holds.
+const MOST_ZIPS: usize = 4;
+const MOST_MILES: f64 = 10.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Place {
-    Zip(String),
+    /// One, or a few that belong on one map.
+    Zips(Vec<String>),
     At(f64, f64),
 }
 
 impl Place {
     pub fn parse(s: &str) -> Result<Self, String> {
         let s = s.trim();
-        if s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit()) {
-            return Ok(Self::Zip(s.into()));
+        let mut zips: Vec<String> = Vec::new();
+        for z in s.split([' ', ',']).filter(|z| !z.is_empty()) {
+            if !zips.iter().any(|o| o == z) {
+                zips.push(z.into());
+            }
+        }
+        if !zips.is_empty() && zips.iter().all(|z| z.len() == 5 && z.bytes().all(|b| b.is_ascii_digit())) {
+            return if zips.len() <= MOST_ZIPS { Ok(Self::Zips(zips)) } else { Err(format!("{MOST_ZIPS} zip codes at most fit on one map.")) };
         }
         let at = s.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?)));
         match at {
@@ -30,7 +40,7 @@ impl Place {
 
 /// Miles, from 0.25 to 10.
 pub fn miles(n: f64) -> Result<f64, String> {
-    if (0.25..=10.0).contains(&n) { Ok(n) } else { Err("Miles go from 0.25 to 10.".into()) }
+    if (0.25..=MOST_MILES).contains(&n) { Ok(n) } else { Err("Miles go from 0.25 to 10.".into()) }
 }
 
 /// Where a zip code is, and what the place is called.
@@ -47,7 +57,34 @@ fn look_up(web: &Web, zip: &str) -> Result<(f64, f64, String), String> {
         return Err(odd());
     }
     let name: String = p.get("place name").and_then(|n| n.as_str()).unwrap_or("").chars().filter(|c| !c.is_control()).take(40).collect();
-    Ok((lat, lon, if name.is_empty() { zip.into() } else { format!("{name} {zip}") }))
+    Ok((lat, lon, name))
+}
+
+/// The smallest square with so many miles around each of these. Its middle, and the miles
+/// from there to each side.
+fn around(all: &[(f64, f64)], miles: f64) -> (f64, f64, f64) {
+    let span = |of: fn(&(f64, f64)) -> f64| {
+        let (low, high) = all.iter().map(of).fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        ((low + high) / 2.0, (high - low) / 2.0)
+    };
+    let ((lat, up), (lon, side)) = (span(|p| p.0), span(|p| p.1));
+    let km = f64::max(up * 111.2, side * 111.32 * lat.to_radians().cos());
+    (lat, lon, miles + km / KM)
+}
+
+/// What the map of these zip codes is called: each town once.
+fn title(zips: &[String], towns: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for t in towns.iter().map(|t| t.as_str()).filter(|t| !t.is_empty()) {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    match &out[..] {
+        [] => zips.join(" "),
+        [one] => format!("{one} {}", zips.join(" ")),
+        [some @ .., last] => format!("{} and {last}", some.join(", ")),
+    }
 }
 
 /// What to ask OpenStreetMap for: everything in the square that a map shows, and no more.
@@ -66,16 +103,28 @@ pub fn question(cut: &Cut, detail: bool) -> String {
 
 /// Look the place up, fetch its streets, make the map. `tell` hears what it is at.
 pub fn make(web: &Web, place: &Place, miles_: f64, tell: &mut dyn FnMut(String)) -> Result<(Vec<u8>, Summary), String> {
-    let miles_ = miles(miles_)?;
+    let mut miles_ = miles(miles_)?;
     let (lat, lon, name) = match place {
         Place::At(lat, lon) => (*lat, *lon, format!("Around {lat:.3}, {lon:.3}")),
-        Place::Zip(z) => {
-            tell(format!("Asking zippopotam.us where {z} is."));
-            look_up(web, z)?
+        Place::Zips(zips) => {
+            let (mut at, mut towns) = (Vec::new(), Vec::new());
+            for z in zips {
+                tell(format!("Asking zippopotam.us where {z} is."));
+                let (lat, lon, town) = look_up(web, z)?;
+                at.push((lat, lon));
+                towns.push(town);
+            }
+            let (lat, lon, whole) = around(&at, miles_);
+            if whole > MOST_MILES {
+                let why = if zips.len() > 1 && whole - miles_ < MOST_MILES - 0.25 { "Ask for fewer miles, or for a map each." } else { "Ask for a map each." };
+                return Err(format!("These zip codes are too far apart for one map of {MOST_MILES} miles each way. {why}"));
+            }
+            miles_ = whole;
+            (lat, lon, title(zips, &towns))
         }
     };
     let cut = Cut { lat, lon, km: miles_ * KM };
-    let each = if miles_ == 1.0 { "1 mile".to_string() } else { format!("{miles_} miles") };
+    let each = if miles_ == 1.0 { "1 mile".to_string() } else { format!("{} miles", (miles_ * 100.0).round() / 100.0) };
     tell(format!("Asking OpenStreetMap for the streets around {name}, {each} each way. This can take a minute."));
     let who = "OpenStreetMap's server";
     let got = web.ask("https://overpass-api.de/api/interpreter", Some(&question(&cut, miles_ <= DETAIL)), 180, 300 << 20, who)?;

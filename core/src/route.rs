@@ -286,11 +286,35 @@ const OVER: u8 = 4;
 
 /// A crossing in one mode's network: which it is, and its arcs to higher ones.
 fn node(map: &mut Map, mode: Mode, wide: usize, at: u32, arcs: &mut Vec<Arc>) -> Option<u32> {
+    let section = GRAPH + mode as usize;
+    if let Some(b) = map.crossings.get(section, at) {
+        let mut b = b.iter();
+        return read_node(|| b.next().copied(), wide, at, arcs);
+    }
+    let mut new = Vec::with_capacity(96);
+    let mut s = Stream::new(map, section, at);
+    let place = read_node(|| s.u8().inspect(|b| new.push(*b)), wide, at, arcs)?;
+    map.crossings.put(section, at, &new);
+    Some(place)
+}
+
+fn read_node(mut next: impl FnMut() -> Option<u8>, wide: usize, at: u32, arcs: &mut Vec<Arc>) -> Option<u32> {
     arcs.clear();
-    let mut s = Stream::new(map, GRAPH + mode as usize, at);
-    let place = s.fixed(wide)?;
-    for _ in 0..s.var()? {
-        let (back, v, via) = (s.var()?, s.var()?, s.fixed(wide)?);
+    let fixed = |next: &mut dyn FnMut() -> Option<u8>| (0..wide).try_fold(0, |v, i| Some(v | (next()? as u32) << (8 * i)));
+    let var = |next: &mut dyn FnMut() -> Option<u8>| {
+        let mut v = 0u32;
+        for i in 0..5 {
+            let b = next()?;
+            v |= ((b & 127) as u32) << (7 * i);
+            if b < 128 {
+                return Some(v);
+            }
+        }
+        None
+    };
+    let place = fixed(&mut next)?;
+    for _ in 0..var(&mut next)? {
+        let (back, v, via) = (var(&mut next)?, var(&mut next)?, fixed(&mut next)?);
         // Always to one written earlier, so that no damage can lead in a circle.
         let to = at.checked_sub(back).filter(|_| back > 0)?;
         arcs.push(Arc { to, cost: v >> 3, bits: v as u8 & 7, via });
@@ -545,6 +569,7 @@ fn climb(map: &mut Map, from: &Spot, to: &Spot, mode: Mode, a: &Edge, b: &Edge) 
     }
     (best < u32::MAX).then_some(Climb { cost: best, meet, out, back, looked })
 }
+
 
 /// The best way from one spot to another. `None` if there is none.
 pub fn way(map: &mut Map, from: &Spot, to: &Spot, mode: Mode) -> Option<Route> {

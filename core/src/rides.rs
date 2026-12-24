@@ -10,10 +10,10 @@ use precursor_appkit_core::keys::Key;
 
 use crate::atlas::{Atlas, Page};
 use crate::canvas::{distance, Rect, P};
-use crate::font::{BOLD, PLAIN_TEXT, TITLE, WIDE};
+use crate::font::{self, BOLD, PLAIN_TEXT, TITLE, WIDE};
 use crate::format::{Mode, TIMES};
 use crate::hours::{clock, DAYS};
-use crate::pages::{chosen, first, foot, head, more, EDGE, TALL};
+use crate::pages::{chosen, first, foot, head, more, EDGE, tall};
 use crate::route;
 use crate::saved::{Journey, Place};
 use crate::say;
@@ -421,11 +421,11 @@ impl Atlas {
         let centre = self.centre;
         let c = &mut self.page;
         let n = list.len() + own.is_some() as usize;
-        let rows = ((c.h - 38 - 24) / TALL) as usize;
+        let rows = ((c.h - 38 - 24) / tall()) as usize;
         let from = first(sel, n, rows);
         for i in from..n.min(from + rows) {
-            let y = 38 + (i - from) as i32 * TALL;
-            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            let y = 38 + (i - from) as i32 * tall();
+            chosen(c, Rect::new(4, y, c.w - 5, y + tall() - 3), i == sel);
             let (name, line, far) = match (&own, i) {
                 (Some(o), 0) => (&o[..], "The ride you looked up", String::new()),
                 _ => {
@@ -438,7 +438,7 @@ impl Atlas {
             TITLE.text(c, EDGE, y + 3, &TITLE.fit(name, c.w - 2 * EDGE - 10 - BOLD.width(&far)));
             PLAIN_TEXT.text(c, EDGE, y + 20, &PLAIN_TEXT.fit(line, c.w - 2 * EDGE));
         }
-        more(c, from, rows, n, 38, 38 + rows as i32 * TALL);
+        more(c, from, rows, n, 38, 38 + rows as i32 * tall());
         foot(c, &["Enter what leaves next", "M on the map", "Backspace"]);
     }
 
@@ -451,7 +451,7 @@ impl Atlas {
         if !note.is_empty() {
             BOLD.wrap(c, EDGE, y, room, 2, &note);
         } else {
-            let whose = if credit.is_empty() { "Times as planned. Atlas can't know who is late.".into() } else { format!("Times as planned by {credit}. Atlas can't know who is late.") };
+            let whose = if credit.is_empty() { "Times as planned. Atlas can't know who is late.".into() } else { format!("Times as planned by {credit}.{}", if font::is_big() { "" } else { " Atlas can't know who is late." }) };
             PLAIN_TEXT.wrap(c, EDGE, y, room, 2, &whose);
         }
     }
@@ -500,11 +500,11 @@ impl Atlas {
         };
         PLAIN_TEXT.text(c, EDGE, 60, &PLAIN_TEXT.fit(&line, room));
         let y = 80;
-        let rows = ((c.h - y - 24 - 36) / TALL) as usize;
+        let rows = ((c.h - y - 24 - 36) / tall()) as usize;
         let from = first(sel, g.parts.len(), rows);
         for (i, (at, part)) in g.parts.iter().enumerate().skip(from).take(rows) {
-            let top = y + (i - from) as i32 * TALL;
-            chosen(c, Rect::new(4, top, c.w - 5, top + TALL - 3), i == sel);
+            let top = y + (i - from) as i32 * tall();
+            chosen(c, Rect::new(4, top, c.w - 5, top + tall() - 3), i == sel);
             let (what, more) = match part {
                 Part::Walk { to, min, .. } => (format!("Walk to {}", to.name), format!("{min} min")),
                 Part::Ride { text, off, stops, arrives, .. } => (text.clone(), format!("Off at {off}, {}, {} {}", hour(*arrives), stops, if *stops == 1 { "stop" } else { "stops" })),
@@ -515,7 +515,7 @@ impl Atlas {
             TITLE.text(c, 84, top + 3 + low, &TITLE.fit(&what, c.w - 84 - EDGE));
             PLAIN_TEXT.text(c, 84, top + 20, &PLAIN_TEXT.fit(&more, c.w - 84 - EDGE));
         }
-        more(c, from, rows, g.parts.len(), y, y + rows as i32 * TALL);
+        more(c, from, rows, g.parts.len(), y, y + rows as i32 * tall());
         let h = c.h;
         self.note(&t, h - 54);
         foot(&mut self.page, &["Enter more", "Left Right other times", "N now", "Backspace"]);

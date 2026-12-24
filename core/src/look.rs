@@ -84,7 +84,7 @@ impl Look {
 
     pub fn name(self) -> &'static str { ["Engraved", "Bold", "Night", "Hiking"][self as usize] }
 
-    pub fn about(self) -> &'static str { ["The usual one, for a calm look around", "Thick black streets, for bright sun", "White on black, for tired eyes", "Paths, tops with their height, water to drink"][self as usize] }
+    pub fn about(self) -> &'static str { ["The usual one, for a calm look around", "Thick black streets, for bright sun", "White on black, for tired eyes", "Paths, tops, water to drink"][self as usize] }
 
     pub fn road(self, road: Road, shift: u8) -> i32 {
         let all = match self {

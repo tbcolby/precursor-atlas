@@ -52,13 +52,21 @@ pub fn smaller(size: usize, km: f64) -> Option<f64> { (size > LARGE).then(|| (km
 pub fn import(bytes: &[u8], title: &str, cut: Option<Cut>) -> Result<(Vec<u8>, Summary), String> { import_from(&mut &*bytes, title, cut) }
 
 /// The same without holding a packed file in memory: it is read in blocks.
-pub fn import_from(from: &mut dyn feed::Bytes, title: &str, cut: Option<Cut>) -> Result<(Vec<u8>, Summary), String> {
-    let world = open(from, title, cut).map_err(sentence)?;
+pub fn import_from(from: &mut dyn feed::Bytes, title: &str, cut: Option<Cut>) -> Result<(Vec<u8>, Summary), String> { join(&mut [("", from)], title, cut) }
+
+/// One map of several files, each with a name for when something is wrong with it. Where
+/// they overlap or meet, streets go on from one to the next.
+pub fn join(files: &mut [(&str, &mut dyn feed::Bytes)], title: &str, cut: Option<Cut>) -> Result<(Vec<u8>, Summary), String> {
+    let mut all = Vec::new();
+    for (name, from) in files {
+        all.push(open(*from).map_err(|e| if name.is_empty() { sentence(e) } else { format!("{name}: {}", sentence(e)) })?);
+    }
+    let world = osm::read_from(&mut feed::Several(all), title, cut).map_err(sentence)?;
     let summary = Summary { streets: world.streets(), places: world.things.len(), houses: world.houses.len() };
     Ok((build::build(&world).0, summary))
 }
 
-fn open(from: &mut dyn feed::Bytes, title: &str, cut: Option<Cut>) -> Result<world::World, String> {
+fn open(from: &mut dyn feed::Bytes) -> Result<Box<dyn feed::Feed + '_>, String> {
     let mut start = vec![0; from.size().min(64) as usize];
     from.read(0, &mut start)?;
     let other = match &start[..] {
@@ -73,7 +81,7 @@ fn open(from: &mut dyn feed::Bytes, title: &str, cut: Option<Cut>) -> Result<wor
         return Err(other.into());
     }
     if pbf::is_pbf(&start) {
-        return osm::read_from(&mut pbf::Pbf::open(from)?, title, cut);
+        return Ok(Box::new(pbf::Pbf::open(from)?));
     }
     let text = start.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&start);
     if !text.trim_ascii_start().starts_with(b"<") {
@@ -82,7 +90,7 @@ fn open(from: &mut dyn feed::Bytes, title: &str, cut: Option<Cut>) -> Result<wor
     let mut all = vec![0; usize::try_from(from.size()).map_err(|_| "this file is too large to read here")?];
     from.read(0, &mut all)?;
     let text = String::from_utf8(all).map_err(|_| "this file has letters that can't be read. It should be UTF-8")?;
-    osm::read_from(&mut xml::Xml(&text), title, cut)
+    Ok(Box::new(xml::Xml(text.into())))
 }
 
 /// With a capital and a full stop.

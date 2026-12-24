@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use crate::canvas::{Canvas, Rect, P};
 use crate::draw::Artist;
 use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
-use crate::format::{each_height, each_spot, names, part, tile_part, Kind, Road, Spot};
+use crate::format::{each_height, each_spot, name, part, tile_part, Kind, Road, Spot};
 use crate::look::Look;
 use crate::map::Map;
 use crate::say;
@@ -144,8 +144,7 @@ impl Artist {
         for j in jobs {
             let (l, col, r) = self.tiles[j.tile as usize];
             let Some(tile) = map.tile(l, col, r) else { continue };
-            let all = names(tile_part(&tile.bytes, part::NAMES));
-            let name = if j.spot.name > 0 { all.get(j.spot.name as usize - 1).copied().unwrap_or("") } else { "" };
+            let name = name(tile_part(&tile.bytes, part::NAMES), j.spot.name).unwrap_or("");
             let name = match j.height {
                 Some(m) if name.is_empty() => say::height(m, self.miles),
                 Some(m) => alloc::format!("{name} {}", say::height(m, self.miles).replace(' ', "\u{a0}")),
@@ -266,8 +265,7 @@ impl Artist {
             let p = self.pieces[i as usize];
             let (l, col, r) = self.tiles[p.tile as usize];
             let Some(tile) = map.tile(l, col, r) else { continue };
-            let all = names(tile_part(&tile.bytes, part::NAMES));
-            let Some(name) = all.get(p.name as usize - 1).copied() else { continue };
+            let Some(name) = name(tile_part(&tile.bytes, part::NAMES), p.name as u32) else { continue };
             let key = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
             let style = if p.road <= Road::Main && view.shift <= 2 { BOLD } else if p.road == Road::Ferry { SLANT } else { PLAIN_TEXT };
             let short = shorten(name);

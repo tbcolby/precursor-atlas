@@ -1,5 +1,15 @@
 # What's new
 
+## 0.10.0: A whole region at once
+
+- **Large letters**: F1, Settings, Large letters. On every page and on the map. Pages show a little less at once, and nothing touches or runs off.
+- **Several zip codes, one map**: type up to four in the zip code line, like `12345 12346`, or `atlas-send --zip 12345,12346`. The map goes your miles past all of them. If they are too far apart for one, it says so.
+- **Several files, one map**: `bake north.osm.pbf both.map "Name" --and south.osm.pbf`, as many as you like. Streets and ways go on from one to the next as if they had never been apart.
+- **Moving the map is quicker**: a step in a dense town takes about half the work it did, for the same picture. On the invented big town 53% less, on a map of a real city center 38%.
+- Loop walks are found with less reading. In dense towns, where 0.9 read 10 to 66 MB for one, it is now 2.5 to 15 MB. One that was found at the first try reads as much as before.
+- Hints at the foot of a page that had no room are left out, instead of running into each other.
+- Get your maps as before; nothing about them has changed.
+
 ## 0.9.0: Keeps up with you
 
 - On foot, the motion sensor feels your steps. The page for walking counts down to the next corner, a mark comes nearer in the picture, and the map shows where you are along the way.

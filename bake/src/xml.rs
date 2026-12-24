@@ -101,7 +101,11 @@ fn marks<'a>(text: &'a str, mut f: impl FnMut(Mark<'a>) -> Result<(), String>) -
 }
 
 /// The whole text is in memory; what it says isn't.
-pub struct Xml<'a>(pub &'a str);
+pub struct Xml<'a>(pub std::borrow::Cow<'a, str>);
+
+impl<'a> From<&'a str> for Xml<'a> {
+    fn from(s: &'a str) -> Self { Self(s.into()) }
+}
 
 impl Feed for Xml<'_> {
     fn pass(&mut self, want: Want, each: &mut dyn FnMut(Item) -> Result<(), String>) -> Result<(), String> {
@@ -113,7 +117,7 @@ impl Feed for Xml<'_> {
             Item::Way { .. } => want.ways,
             Item::Relation { .. } => want.relations,
         };
-        marks(self.0, |m| {
+        marks(&self.0, |m| {
             let done = |now: &mut Option<Item>| now.take().filter(wanted);
             match m {
                 Mark::Close(name) => {

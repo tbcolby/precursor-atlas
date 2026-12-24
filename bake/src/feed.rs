@@ -72,6 +72,14 @@ pub trait Feed {
     fn pass(&mut self, want: Want, each: &mut dyn FnMut(Item) -> Result<(), String>) -> Result<(), String>;
 }
 
+/// Several files, one after another, as if they were one. What more than one of them
+/// says is told more than once.
+pub struct Several<'a>(pub Vec<Box<dyn Feed + 'a>>);
+
+impl Feed for Several<'_> {
+    fn pass(&mut self, want: Want, each: &mut dyn FnMut(Item) -> Result<(), String>) -> Result<(), String> { self.0.iter_mut().try_for_each(|f| f.pass(want, each)) }
+}
+
 /// Bytes that needn't be in memory.
 pub trait Bytes {
     fn size(&self) -> u64;

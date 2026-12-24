@@ -93,13 +93,17 @@ pub fn order(map: &mut Map, places: &[P], mode: Mode, end: End) -> Result<Vec<us
 /// A way through all of these, one after another, and where on it each part ends.
 /// `stop` says of each whether one stops there; the others only say which way.
 /// `Err`: the part that doesn't work.
-pub fn through(map: &mut Map, spots: &[(Spot, bool)], mode: Mode) -> Result<(Route, Vec<u32>), usize> {
+pub fn through(map: &mut Map, spots: &[(Spot, bool)], mode: Mode) -> Result<(Route, Vec<u32>), usize> { through_known(map, spots, mode, Vec::new()) }
+
+/// The same, with the parts that somebody knows already.
+fn through_known(map: &mut Map, spots: &[(Spot, bool)], mode: Mode, known: Vec<Option<Route>>) -> Result<(Route, Vec<u32>), usize> {
+    let mut known = known.into_iter();
     let mut all: Option<Route> = None;
     let mut stretch: Option<Route> = None;
     let mut ends = Vec::new();
     let mut stops = 0;
     for (i, w) in spots.windows(2).enumerate() {
-        let part = route::way(map, &w[0].0, &w[1].0, mode).ok_or(i)?;
+        let part = known.next().flatten().or_else(|| route::way(map, &w[0].0, &w[1].0, mode)).ok_or(i)?;
         match &mut stretch {
             None => stretch = Some(part),
             Some(r) => join(r, part, None),
@@ -177,8 +181,10 @@ fn near_enough(have: u32, want: u32) -> bool { have.abs_diff(want) * 7 <= want }
 pub fn round(map: &mut Map, at: P, mode: Mode, want: u32, turn: usize, not: u32) -> Option<(usize, Round)> {
     let start = spot(map, at, mode)?;
     let mut best: Option<(u32, usize, Round)> = None;
+    // Decimeters in so many tenths of a second. The last walk says it better.
+    let mut pace = if mode == Mode::Foot { (13, 10) } else { (45, 10) };
     for k in turn..turn + TRIES {
-        let Some(r) = one_round(map, &start, mode, want, k).filter(|r| r.route.length != not) else { continue };
+        let Some(r) = one_round(map, &start, mode, want, k, &mut pace).filter(|r| r.route.length != not) else { continue };
         let off = (r.route.length.abs_diff(want) as u64 * 1000 / want as u64) as u32;
         let good = near_enough(r.route.length, want) && r.twice < 250;
         let score = off * 2 + r.twice;
@@ -199,26 +205,38 @@ fn direction(k: usize) -> (i64, i64) {
     RING[(k * 6 + k / 8) % 16]
 }
 
-fn one_round(map: &mut Map, start: &Spot, mode: Mode, want: u32, k: usize) -> Option<Round> {
+fn one_round(map: &mut Map, start: &Spot, mode: Mode, want: u32, k: usize, pace: &mut (u64, u64)) -> Option<Round> {
     // Two places out there make a triangle with the start, each side two thirds of
     // what the streets make of it.
     let scale = map.header.units(1000, start.at.1) as i64;
-    let mut far = want as i64 * scale / 10_000 * 10 / 42;
+    let mut far = want as i64 * scale / 10_000 * 10 / 36;
     let (dx, dy) = direction(k);
+    let bigger = |far: i64, length: u32| (far * (want as i64 * 100 / length.max(1) as i64).clamp(50, 180) / 100).max(20);
     let mut found: Option<Round> = None;
-    for _ in 0..5 {
-        // Thirty degrees to one side and to the other.
-        let to = |s: i64| (start.at.0 + ((dx * 87 - s * dy * 50) * far / 10_000) as i32, start.at.1 + ((dy * 87 + s * dx * 50) * far / 10_000) as i32);
-        let mut spots = alloc::vec![(*start, false)];
-        for s in [-1, 1] {
-            spots.extend(corner(map, to(s), mode).map(|c| (c, false)));
+    for _ in 0..3 {
+        let mut spots: Vec<(Spot, bool)> = Vec::new();
+        // How far that is, going by the time it takes: that is quickly asked. All the
+        // streets of a way are not.
+        for turn in 0..4 {
+            // Thirty degrees to one side and to the other.
+            let to = |s: i64| (start.at.0 + ((dx * 87 - s * dy * 50) * far / 10_000) as i32, start.at.1 + ((dy * 87 + s * dx * 50) * far / 10_000) as i32);
+            spots = alloc::vec![(*start, false)];
+            for s in [-1, 1] {
+                spots.extend(corner(map, to(s), mode).map(|c| (c, false)));
+            }
+            spots.push((*start, false));
+            if spots.len() < 3 {
+                return found;
+            }
+            let time: Option<u64> = spots.windows(2).map(|w| route::cost(map, &w[0].0, &w[1].0, mode).map(|c| c as u64)).sum();
+            let about = (time? * pace.0 / pace.1).min(u32::MAX as u64) as u32;
+            if near_enough(about, want) || about == 0 || turn == 3 {
+                break;
+            }
+            far = bigger(far, about);
         }
-        spots.push((*start, false));
-        if spots.len() < 3 {
-            break;
-        }
-        untwine(map, &mut spots, mode);
-        let Ok((route, ends)) = through(map, &spots, mode) else { break };
+        let known = untwine(map, &mut spots, mode);
+        let Ok((route, ends)) = through_known(map, &spots, mode, known) else { break };
         // Nobody who wants a walk wants a boat.
         if route.steps.iter().any(|s| s.road == Road::Ferry) {
             break;
@@ -227,13 +245,16 @@ fn one_round(map: &mut Map, start: &Spot, mode: Mode, want: u32, k: usize) -> Op
         let by = spots[1..spots.len() - 1].iter().map(|s| s.0.at).collect();
         let r = Round { by, twice: twice(map, &route), route, ends };
         let off = |r: &Round| r.route.length.abs_diff(want);
+        if length > 0 && r.route.cost > 0 {
+            *pace = (length as u64, r.route.cost as u64);
+        }
         if length > 0 && found.as_ref().is_none_or(|f| off(&r) < off(f)) {
             found = Some(r);
         }
         if near_enough(length, want) || length == 0 {
             break;
         }
-        far = (far * (want as i64 * 100 / length as i64).clamp(50, 180) / 100).max(20);
+        far = bigger(far, length);
     }
     found
 }
@@ -255,11 +276,15 @@ fn corner(map: &mut Map, p: P, mode: Mode) -> Option<Spot> {
 
 /// Out to a place and back the same way is no use on a round: go only as far as where
 /// the two ways part.
-fn untwine(map: &mut Map, spots: &mut [(Spot, bool)], mode: Mode) {
-    let mut came = None;
+fn untwine(map: &mut Map, spots: &mut [(Spot, bool)], mode: Mode) -> Vec<Option<Route>> {
+    let mut ways: Vec<Option<Route>> = alloc::vec![None; spots.len() - 1];
     for i in 1..spots.len() - 1 {
-        let a = came.take().or_else(|| route::way(map, &spots[i - 1].0, &spots[i].0, mode));
-        let (Some(a), Some(b)) = (a, route::way(map, &spots[i].0, &spots[i + 1].0, mode)) else { continue };
+        for k in [i - 1, i] {
+            if ways[k].is_none() {
+                ways[k] = route::way(map, &spots[k].0, &spots[k + 1].0, mode);
+            }
+        }
+        let (Some(a), Some(b)) = (&ways[i - 1], &ways[i]) else { continue };
         // The first and the last edge may be there with no length.
         let mut to: Vec<u32> = a.edges.clone();
         let mut from: Vec<u32> = b.edges.iter().rev().copied().collect();
@@ -275,10 +300,10 @@ fn untwine(map: &mut Map, spots: &mut [(Spot, bool)], mode: Mode) {
         if let Some(end) = [0, 1].into_iter().find(|&k| e.ends.contains(&s.ends[k])) {
             let at = s.points[if end == 0 { 0 } else { s.points.len() - 1 }];
             spots[i].0 = Spot { edge: s.id, along: if end == 0 { 0 } else { s.length }, at, off: 0 };
-        } else {
-            came = Some(b);
+            (ways[i - 1], ways[i]) = (None, None);
         }
     }
+    ways
 }
 
 /// How much of it is walked a second time, in thousandths.

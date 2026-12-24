@@ -2,6 +2,8 @@
 //! engraver's roman for names of places. Both are drawn dot by dot in `fonts/`.
 
 use crate::canvas::{Canvas, Rect};
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use crate::font_data::{PLAIN, ROMAN};
 
 #[derive(Debug)]
@@ -40,6 +42,15 @@ pub const SLANT: Style = Style { slant: true, track: 1, ..style(Face::Plain) };
 pub const TITLE: Style = style(Face::Roman);
 pub const WIDE: Style = Style { track: 2, ..style(Face::Roman) };
 pub const HUGE: Style = Style { double: true, ..style(Face::Roman) };
+
+/// Whether all letters are large. There is one screen, and one who reads it.
+static BIG: AtomicBool = AtomicBool::new(false);
+
+pub fn set_big(yes: bool) { BIG.store(yes, Relaxed); }
+pub fn is_big() -> bool { BIG.load(Relaxed) }
+
+/// `n` dots, or `big` if letters are large.
+pub fn room(n: i32, big: i32) -> i32 { if is_big() { big } else { n } }
 
 /// A letter with its accent, if it has one.
 struct Shape {
@@ -117,6 +128,11 @@ pub fn knows(c: char) -> bool { [Some(plain(c).0), fold(c).next()].into_iter().f
 
 fn find(face: Face, c: char) -> Shape {
     let set: &'static [Glyph] = if face == Face::Plain { &PLAIN } else { &ROMAN };
+    // The plain ones stand in a row.
+    let first = set[0].code;
+    if let Some(glyph) = (c as u32).checked_sub(first).and_then(|i| set.get(i as usize)).filter(|g| g.code == c as u32 && c.is_ascii()) {
+        return Shape { glyph, mark: Mark::None };
+    }
     let look = |c: char| set.binary_search_by_key(&(c as u32), |g| g.code).ok().map(|i| &set[i]);
     let (base, mark) = plain(c);
     if let Some(glyph) = look(base) {
@@ -143,6 +159,16 @@ fn accent(mark: Mark, w: i32) -> [(i32, u32); 2] {
 }
 
 impl Style {
+    /// What it is with large letters: small print grows to the size of a title, and
+    /// titles are made bold.
+    fn now(&self) -> Self {
+        match self.face {
+            _ if self.double || !is_big() => *self,
+            Face::Plain => Self { face: Face::Roman, track: 0, ..*self },
+            Face::Roman => Self { bold: true, ..*self },
+        }
+    }
+
     const fn base(&self) -> i32 {
         match self.face {
             Face::Plain => 8,
@@ -153,36 +179,37 @@ impl Style {
     const fn zoom(&self) -> i32 { if self.double { 2 } else { 1 } }
 
     /// From the top of a tall letter to the line it stands on.
-    pub const fn rise(&self) -> i32 { (self.base() + 1) * self.zoom() }
+    pub fn rise(&self) -> i32 {
+        let me = self.now();
+        (me.base() + 1) * me.zoom()
+    }
 
     /// Height of a capital.
-    pub const fn capital(&self) -> i32 {
-        match self.face {
-            Face::Plain => 8 * self.zoom(),
-            Face::Roman => 11 * self.zoom(),
-        }
+    pub fn capital(&self) -> i32 {
+        let me = self.now();
+        me.base() * me.zoom()
     }
 
     /// Top of a tall letter to bottom of a `g`.
-    pub const fn height(&self) -> i32 {
-        match self.face {
-            Face::Plain => 11 * self.zoom(),
-            Face::Roman => 15 * self.zoom(),
-        }
+    pub fn height(&self) -> i32 {
+        let me = self.now();
+        me.zoom() * if me.face == Face::Plain { 11 } else { 15 }
     }
 
     /// From one letter to the next.
     pub fn advance(&self, c: char) -> i32 {
-        let gap = if self.face == Face::Plain { 1 } else { 0 } + self.track + self.bold as i32;
+        let me = self.now();
+        let plain = me.face == Face::Plain;
+        let gap = plain as i32 + me.track + me.bold as i32;
         let w = if c == ' ' || c == '\u{a0}' {
-            if self.face == Face::Plain { 3 } else { 5 }
+            if plain { 3 } else { 5 }
         } else {
-            find(self.face, c).glyph.width as i32 + if self.face == Face::Roman { 1 } else { 0 }
+            find(me.face, c).glyph.width as i32 + !plain as i32
         };
-        (w + gap) * self.zoom()
+        (w + gap) * me.zoom()
     }
 
-    pub fn width(&self, text: &str) -> i32 { text.chars().map(|c| self.advance(c)).sum::<i32>() - (1 + self.track) * self.zoom() }
+    pub fn width(&self, text: &str) -> i32 { text.chars().map(|c| self.advance(c)).sum::<i32>() - (1 + self.now().track) * self.zoom() }
 
     /// As much of `text` as fits in `room` dots, with dots at the end if it was cut.
     pub fn fit<'a>(&self, text: &'a str, room: i32) -> alloc::borrow::Cow<'a, str> {
@@ -205,19 +232,20 @@ impl Style {
 
     /// The dots of a letter, row by row: `f(row, bits)`.
     fn dots(&self, c: char, mut f: impl FnMut(i32, u32)) {
+        let me = self.now();
         if c == ' ' || c == '\u{a0}' {
             return;
         }
-        let Shape { glyph, mark } = find(self.face, c);
+        let Shape { glyph, mark } = find(me.face, c);
         let mut lean = |row: i32, bits: u32| {
-            let bits = if self.bold { bits | bits << 1 } else { bits };
-            f(row, if self.slant { bits << ((self.base() + 2 - row) / 3).max(0) } else { bits });
+            let bits = if me.bold { bits | bits << 1 } else { bits };
+            f(row, if me.slant { bits << ((me.base() + 2 - row) / 3).max(0) } else { bits });
         };
         let top = glyph.top as i32;
         for (i, &r) in glyph.rows.iter().enumerate() {
             let row = top + i as i32;
             // An accent takes the place of the dot of an i.
-            if mark != Mark::None && mark != Mark::Tail && glyph.code == 'i' as u32 && row < self.base() - 6 {
+            if mark != Mark::None && mark != Mark::Tail && glyph.code == 'i' as u32 && row < me.base() - 6 {
                 continue;
             }
             let mut bits = r as u32;
@@ -228,10 +256,10 @@ impl Style {
         }
         let w = glyph.width as i32;
         if mark == Mark::Tail {
-            lean(self.base() + 1, 1 << (w / 2));
-            lean(self.base() + 2, 3 << (w / 2 - 1).max(0));
+            lean(me.base() + 1, 1 << (w / 2));
+            lean(me.base() + 2, 3 << (w / 2 - 1).max(0));
         } else {
-            let high = if glyph.code == 'i' as u32 { self.base() - if self.face == Face::Plain { 5 } else { 7 } } else { top };
+            let high = if glyph.code == 'i' as u32 { me.base() - if me.face == Face::Plain { 5 } else { 7 } } else { top };
             for (dy, bits) in accent(mark, w) {
                 if bits != 0 {
                     lean(high + dy, bits);
@@ -290,10 +318,11 @@ impl Style {
     /// The letter turned to be read upwards, `x, y` where its foot begins: letters
     /// go up the page and their tops point left. `x` is the column of the baseline.
     pub fn letter_up(&self, c: &mut Canvas, x: i32, y: i32, ch: char, on: bool) {
+        let base = self.now().base();
         self.dots(ch, |row, bits| {
             for i in 0..32 {
                 if bits >> i & 1 == 1 {
-                    c.dot(x + row - self.base(), y - i, on);
+                    c.dot(x + row - base, y - i, on);
                 }
             }
         });
@@ -309,8 +338,9 @@ impl Style {
     }
 
     pub fn halo_up(&self, c: &mut Canvas, x: i32, y: i32, ch: char) {
+        let base = self.now().base();
         self.dots(ch, |row, bits| {
-            let x = x + row - self.base();
+            let x = x + row - base;
             for i in 0..32 {
                 if bits >> i & 1 == 1 {
                     c.fill(Rect::new(x - 1, y - i - 1, x + 1, y - i + 1), false);
@@ -321,6 +351,9 @@ impl Style {
 
     /// A line of text, its top left at `x, y`. Returns where it ended.
     pub fn text(&self, c: &mut Canvas, x: i32, y: i32, text: &str) -> i32 {
+        if let Some(all) = &mut c.texts {
+            all.push((self.ink(x, y, text), text.into()));
+        }
         let mut at = x;
         for ch in text.chars() {
             self.letter(c, at, y, ch, true);

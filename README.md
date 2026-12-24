@@ -17,8 +17,9 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 - **Walking**: the next turn in large letters, with a picture of the corner as you see it coming. Enter at each corner.
 - **It keeps up**: on foot the motion sensor feels your steps. The distance to the corner counts down, the map shows where you are on the way, and past a corner it goes on to the next. Enter at a corner puts it right and teaches it the length of your steps.
 - **Where am I?** The map can't tell: Precursor has no satellite receiver. Steps say how far you came along a way, not where you are. You say so, most easily by the names of two streets that cross. Lost on the way? F3, two streets, and the way starts from there.
-- **Your own maps**: type a zip code and some miles, and `atlas-send` on your computer fetches that place, makes the map and sends it over. Change between maps on the page Maps.
+- **Your own maps**: type a zip code, or up to four for one map of them all, and some miles, and `atlas-send` on your computer fetches that place, makes the map and sends it over. Change between maps on the page Maps.
 - **Pins** with a note, up to 200. **Measuring**: lengths, and the area inside three points or more. 
+- **Large letters**, on every page and on the map: F1, Settings.
 - **Miles and feet** on maps of the United States and the United Kingdom, kilometers elsewhere, and 6 pm or 18:00 as people there write it. Settings changes both.
 
 ## Keys
@@ -71,6 +72,7 @@ On a computer on the same network, with Rust and `curl`:
 ```bash
 cd send
 cargo run --release -- --zip 12345 --miles 1 --lan    # look up, fetch, make, offer
+cargo run --release -- --zip 12345,12346 --lan         # one map with a mile around both
 cargo run --release -- --at 51.5,-0.12 --lan          # any place, 1 mile each way
 cargo run --release -- town.map --lan                 # a map you made yourself
 cargo run --release -- walk.gpx --lan                 # a walk for the map that is on the Precursor
@@ -110,6 +112,14 @@ It keeps a square, `--km` each way from the place. Without `--around` it takes t
 
 It reads roads, water, coast, woods, parks, buildings, rails, places, house numbers, one way streets and forbidden turns. It copes with real data: names in other letters (it takes the English or international name, or the road's number), pavements without a name, roads not built yet, private drives, paths that stop short of the street, outlines with gaps. Maps made from it say so on the page "About this map", as its licence asks. [MAPFILE.md](MAPFILE.md) describes the file.
 
+Several extracts become one map with `--and`, as often as you like:
+
+```bash
+cargo run --release --bin bake -- north.osm.pbf both.map "Name of the map" --and south.osm.pbf
+```
+
+They may overlap or just meet. Streets go on from one to the next if the extracts keep streets whole where they are cut, as most do. Finished maps can't be joined, only the files they are made from, and on the device you are on one map at a time.
+
 To try things out:
 
 ```bash
@@ -126,11 +136,13 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - 1,000 random views: no two names touch, none leaves the screen, and no ink lies outside a name's box.
 - 600 names looked up as written, 535 with a wrong letter.
 - The app takes 297 KB of heap at its worst moment on the big island, zooming in the look for hiking, and 272 KB while it looks for a ride among 800 stops (counted on a 64-bit computer).
+- A village cut in two and joined again, with a strip in both halves and with none, either half first: more than 500 ways cost and measure the same as on the whole.
+- Some fifty pages in small and in large letters, in miles and in kilometers: no text touches another, leaves the page or is cut short, except long names.
 - The same data as `.osm` and `.osm.pbf` gives the same map to the byte; the packed test files are written by a separate program. A part of a map has the same ground under it as the whole, point by point. 13,000 broken files are refused or read, and never stop the program.
 - The program `atlas-send` itself, over a real connection on one computer: a zip code asked for from the other end becomes a map there. A stand-in for `curl` gives the answers, good and bad. Copies broken off at every step, damaged storage, wrong codes and changed bytes.
 - `bake/fixtures/mess.osm`: what goes wrong in real data, once each, and a wood of 200,000 points with 300 clearings.
 - What is near, 400 times, against a look at everything on the big island. Opening hours of 200 random weeks, minute by minute, against the plainest way to say what they mean, and 24 ways of writing them that must not be guessed at.
-- The best order of 2 to 7 random stops costs the same as the best of all orders tried one by one. Loop walks asked for 68 times on Orlock, 1.5 to 12 km: 61 found, 13% off the length asked for on average, half of them walk less than 18% of it twice, and none takes a ferry.
+- The best order of 2 to 7 random stops costs the same as the best of all orders tried one by one. Loop walks asked for 68 times on Orlock, 1.5 to 12 km: 60 found, 15% off the length asked for on average, half of them walk less than 18% of it twice, and none takes a ferry.
 - 34 ways, thinned and moved a little to the side as a recording would be, are followed by the same streets. A drawn line, cut and thinned files, and files that aren't GPX.
 - In the emulator, the power cut twice for a map of 5 MB: while it was stored, and while it was checked. After the first it went on with what was there, after the second it could be opened, and was checked to the end.
 - In the emulator, from typing a zip code to looking at the map: 1, 5 and 20 MB, and the last one deleted again. The computer's part was played by a second program in the same emulator, with a made-up map, so no real network was crossed. For 20 MB Xous's network service had to be mended first: as it is, its time limits don't work while nothing comes in, and calling again a program on the same device hangs. Atlas gives up on such a call after a minute.
@@ -141,7 +153,7 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - In the emulator, with a made-up walk in place of the sensor: it counted 50 seconds of walking to within 2 m, went back to a corner when told, and moved the mark on the map.
 - Random keys on every page, damaged maps, storage that stops answering, damaged and future saves.
 
-On a computer a step of the map takes about 15 million instructions and some 4,000 rectangles, from which we guess half a second on the device. That is a guess until someone tries it.
+On a computer a step of the map takes about 12 million instructions on the island, 17 to 22 million in a dense town, and some 4,000 rectangles, from which we guess half a second on the device. That is a guess until someone tries it.
 
 ## Limits
 
@@ -154,6 +166,7 @@ On a computer a step of the map takes about 15 million instructions and some 4,0
 - Times are guesses from the kind of road. No hills, no traffic. On foot and by bike, quiet streets count as a little shorter than busy ones, so the way isn't always the shortest.
 - Buses and trains: only what an agency publishes, and only as planned. At most two changes and stops within 1,300 m (0.8 miles) of each end. A change needs two minutes beside the walk. Up to 5,000 stops on a map. Looking for a ride reads up to 2 MB from storage in a dense city, so it can take a few seconds or more on a device.
 - Whether a map is in the United States or the United Kingdom is told from a rough outline. Within a few kilometers of a border it can be wrong; Settings puts it right.
+- A loop walk of 10 km in a dense city reads up to 15 MB from storage, so it can take a while on a device.
 - A loop walk is a loop of about the length you asked for, not the prettiest one: Atlas doesn't know what is pretty. In a small village there may be none. A trip has ten stops at most.
 - A walk from a GPX file loses its times and heights. One that leaves the map is cut to its first stretch on it.
 - Opening hours are as good as what people wrote down in OpenStreetMap, and as old as your map. Rules for seasons, school holidays or "by appointment" aren't worked out; they are shown as written. Public holidays are mentioned, not known. The clock is the device's: if it isn't set, you choose the hour. Maps made before 0.5 have no list of what is near.

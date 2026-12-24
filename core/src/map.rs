@@ -108,6 +108,61 @@ pub struct Reads {
     pub failed: u32,
 }
 
+/// Slots in the table of crossings, a power of two, and bytes of them that are kept.
+const SLOTS: usize = 4096;
+const MOST_BYTES: usize = 40 * 1024;
+
+/// Crossings of one network as they stand in the file, while a loop walk is looked for.
+/// One search after another comes by the same ones, and a page of the file holds a
+/// hundred of which it wants one.
+#[derive(Default)]
+pub(crate) struct Crossings {
+    section: usize,
+    /// A table with a hash: where each is in `bytes`, plus one. Empty: none are kept.
+    slots: Vec<u16>,
+    many: usize,
+    /// Of each, where it is in the file, and then what it says there.
+    bytes: Vec<u8>,
+}
+
+impl Crossings {
+    fn slot(&self, at: u32) -> usize {
+        let mut i = (at.wrapping_mul(0x9E37_79B1) >> 20) as usize % SLOTS;
+        while let Some(from) = self.slots[i].checked_sub(1) {
+            if self.bytes.get(from as usize..from as usize + 4) == Some(&at.to_le_bytes()[..]) {
+                break;
+            }
+            i = (i + 1) % SLOTS;
+        }
+        i
+    }
+
+    /// The bytes from there to the end of all that is kept.
+    pub fn get(&self, section: usize, at: u32) -> Option<&[u8]> {
+        if self.slots.is_empty() || section != self.section {
+            return None;
+        }
+        let from = self.slots[self.slot(at)].checked_sub(1)? as usize;
+        self.bytes.get(from + 4..)
+    }
+
+    pub fn put(&mut self, section: usize, at: u32, b: &[u8]) {
+        if self.slots.is_empty() || b.len() > 2048 {
+            return;
+        }
+        if section != self.section || self.many >= SLOTS * 3 / 4 || self.bytes.len() + b.len() + 4 > MOST_BYTES {
+            self.slots.fill(0);
+            self.bytes.clear();
+            (self.section, self.many) = (section, 0);
+        }
+        let i = self.slot(at);
+        self.slots[i] = self.bytes.len() as u16 + 1;
+        self.bytes.extend_from_slice(&at.to_le_bytes());
+        self.bytes.extend_from_slice(b);
+        self.many += 1;
+    }
+}
+
 pub struct Map {
     source: Box<dyn Source>,
     pub header: Header,
@@ -120,6 +175,8 @@ pub struct Map {
     /// are wanted, and they may have their room.
     room: usize,
     pub reads: Reads,
+    /// Crossings of the networks that were looked at last.
+    pub(crate) crossings: Crossings,
 }
 
 impl Map {
@@ -132,7 +189,7 @@ impl Map {
         if source.size() < header.length {
             return Err("Part of this map is missing.");
         }
-        Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, picture: 0, room: PAGES, reads: Reads::default() })
+        Ok(Self { source, header, pages: Vec::new(), tiles: Vec::new(), clock: 0, picture: 0, room: PAGES, reads: Reads::default(), crossings: Crossings::default() })
     }
 
     /// A whole file from elsewhere: every byte of it is checked first.
@@ -298,6 +355,18 @@ impl Map {
         self.pages.truncate(MOST_PAGES);
     }
 
+    /// The same for loop walks, a dozen searches in one place: crossings are kept too.
+    pub fn for_loops(&mut self) {
+        self.for_ways();
+        self.crossings = Crossings { slots: alloc::vec![0; SLOTS], bytes: Vec::with_capacity(MOST_BYTES), ..Default::default() };
+    }
+
+    /// Done with looking.
+    pub fn found(&mut self) {
+        self.crossings = Crossings::default();
+        self.pages.truncate(PAGES);
+    }
+
     /// And still more, for rides.
     pub fn for_rides(&mut self) {
         self.forget_tiles();
@@ -306,6 +375,7 @@ impl Map {
 
     /// Let go of what is kept.
     pub fn forget(&mut self) {
+        self.crossings = Crossings::default();
         self.pages = Vec::new();
         self.tiles = Vec::new();
     }

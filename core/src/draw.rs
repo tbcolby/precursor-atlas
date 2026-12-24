@@ -163,26 +163,40 @@ impl Artist {
             }
             let stagger = my.div_euclid(every).rem_euclid(2) * every;
             let first = (-(corner.0 + stagger)).rem_euclid(2 * every);
-            for x in (first..c.w).step_by(2 * every as usize) {
-                if self.mask.get(x + MARGIN, y + MARGIN) {
-                    c.dot(x, y, true);
+            let step = 2 * every;
+            let dots = (0..32).step_by(step as usize).fold(0u32, |m, x| m | 1 << x);
+            for i in 0..c.stride() as i32 {
+                let m = self.masked(i, y, 0);
+                if m != 0 {
+                    // Where in this word the first dot is.
+                    let at = (first - i * 32).rem_euclid(step);
+                    c.row_mut(y)[i as usize] |= dots << at & m;
                 }
             }
+            c.trim_row(y);
         }
     }
 
+    /// 32 dots of the mask, as many from the left of the picture as `i` words and `by` dots.
+    fn masked(&self, i: i32, y: i32, by: i32) -> u32 {
+        let m = self.mask.row(y + MARGIN);
+        let x = i * 32 + MARGIN + by;
+        let word = |i: i32| m.get(i as usize).copied().unwrap_or(0) as u64;
+        ((word(x / 32) | word(x / 32 + 1) << 32) >> (x % 32)) as u32
+    }
+
+    /// Dots of the mask beside one that isn't.
     fn rim(&mut self, c: &mut Canvas, dots: bool) {
-        // A dot of the mask beside one that isn't.
         for y in 0..c.h {
-            for x in 0..c.w {
-                let (mx, my) = (x + MARGIN, y + MARGIN);
-                if x % 32 == 0 && self.mask.row(my)[(mx / 32) as usize] == 0 && self.mask.row(my).get((mx / 32 + 1) as usize).is_none_or(|w| *w == 0) {
-                    continue;
-                }
-                if self.mask.get(mx, my) && !(self.mask.get(mx - 1, my) && self.mask.get(mx + 1, my) && self.mask.get(mx, my - 1) && self.mask.get(mx, my + 1)) && (!dots || (x + y) & 1 == 0) {
-                    c.dot(x, y, true);
+            for i in 0..c.stride() as i32 {
+                let m = self.masked(i, y, 0);
+                if m != 0 {
+                    let inner = self.masked(i, y, -1) & self.masked(i, y, 1) & self.masked(i, y - 1, 0) & self.masked(i, y + 1, 0);
+                    let every = if !dots { !0 } else if y & 1 == 0 { 0x5555_5555 } else { 0xAAAA_AAAA };
+                    c.row_mut(y)[i as usize] |= m & !inner & every;
                 }
             }
+            c.trim_row(y);
         }
     }
 

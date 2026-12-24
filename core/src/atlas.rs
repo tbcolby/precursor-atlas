@@ -10,7 +10,8 @@ use precursor_appkit_core::keys::Key;
 use crate::canvas::{changes, distance, Canvas, Rect, P};
 use crate::country::ways;
 use crate::draw::Artist;
-use crate::format::{each_height, each_spot, names, part, tile_part, Kind, Mode};
+use crate::font;
+use crate::format::{each_height, each_spot, name, part, tile_part, Kind, Mode};
 use crate::label::Placed;
 use crate::keepup::{leg, Tally};
 use crate::look::Look;
@@ -38,7 +39,7 @@ fn orlock() -> Map { Map::open(Box::new(ORLOCK)).expect("the map in the app is t
 const STEP: i32 = 64;
 const SMALL_STEP: i32 = 6;
 /// Height of the strip under the map.
-pub(crate) const STRIP: i32 = 42;
+pub(crate) fn strip() -> i32 { font::room(42, 48) }
 /// A street belongs to the cross when it is this many dots away or less.
 const NEAR: i32 = 22;
 const LONGEST_SEARCH: usize = 40;
@@ -201,6 +202,8 @@ pub struct Atlas {
     pub(crate) under_way: bool,
     pub(crate) tally: Tally,
     pub(crate) mode: Mode,
+    /// Large letters.
+    pub(crate) big: bool,
     pub(crate) here: Option<P>,
     pub(crate) pins: Vec<Pin>,
     elsewhere: Vec<Left>,
@@ -273,6 +276,7 @@ impl Atlas {
             under_way: false,
             tally: Tally::default(),
             mode: Mode::Foot,
+            big: false,
             here: None,
             pins: Vec::new(),
             elsewhere: Vec::new(),
@@ -320,11 +324,18 @@ impl Atlas {
     /// Something else has been on the glass: paint all of it next time.
     pub fn repaint(&mut self) { self.fresh = true; }
 
+    /// For tests: every text on the page, with the box around it.
+    pub fn texts(&mut self) -> Vec<(Rect, String)> {
+        self.page.texts = Some(Vec::new());
+        self.paint();
+        self.page.texts.take().unwrap_or_default()
+    }
+
     pub fn trouble(&mut self, text: &str) { self.trouble = text.into(); }
 
     pub(crate) fn map_id(&self) -> String { format!("{:08x}", self.map.header.id) }
 
-    pub(crate) fn view(&self) -> View { View { centre: self.centre, shift: self.shift, w: self.page.w, h: self.page.h - STRIP } }
+    pub(crate) fn view(&self) -> View { View { centre: self.centre, shift: self.shift, w: self.page.w, h: self.page.h - strip() } }
 
     pub(crate) fn my_pins(&self) -> Vec<usize> {
         let id = self.map_id();
@@ -335,6 +346,7 @@ impl Atlas {
 
     /// Miles or kilometers, 12 hours or 24, by choice or by where the map is.
     pub(crate) fn settle_units(&mut self) {
+        font::set_big(self.big);
         let h = &self.map.header;
         let there = h.corner.map(|c| ways(c.globe((h.min.0 / 2 + h.max.0 / 2, h.centre_row())))).unwrap_or_default();
         let choose = |n: u8, there: bool| if n == 0 { there } else { n == 1 };
@@ -345,8 +357,9 @@ impl Atlas {
     fn on_settings(&mut self, key: Key, mut sel: usize) {
         match key {
             Key::Up => sel = sel.saturating_sub(1),
-            Key::Down => sel = (sel + 1).min(self.units.len()),
+            Key::Down => sel = (sel + 1).min(self.units.len() + 1),
             Key::Right | Key::Enter | Key::Left if sel == self.units.len() => self.count ^= true,
+            Key::Right | Key::Enter | Key::Left if sel > self.units.len() => self.big ^= true,
             Key::Right | Key::Enter => self.units[sel] = (self.units[sel] + 1) % 3,
             Key::Left => self.units[sel] = (self.units[sel] + 2) % 3,
             Key::Backspace => return,
@@ -376,6 +389,7 @@ impl Atlas {
             clock: self.units[1],
             stride: self.stride,
             no_steps: !self.count,
+            big: self.big,
             look: self.look as u8,
             mode: self.mode as u8,
             here: self.here,
@@ -398,6 +412,7 @@ impl Atlas {
         let now = crate::maps::island_id();
         let names = [&mut s.map, &mut s.last].into_iter().chain(s.pins.iter_mut().map(|p| &mut p.map)).chain(s.elsewhere.iter_mut().map(|l| &mut l.map)).chain(s.trips.iter_mut().map(|t| &mut t.map));
         names.filter(|n| crate::maps::OLD_ISLANDS.contains(&n.as_str())).for_each(|n| n.clone_from(&now));
+        self.big = s.big;
         self.units = [if s.units == 0 && s.miles { 1 } else { s.units }, s.clock].map(|u| if u > 2 { 0 } else { u });
         self.settle_units();
         self.count = !s.no_steps;
@@ -662,8 +677,7 @@ impl Atlas {
                 each_spot(tile_part(&tile.bytes, part::POINT), tile.origin, level.q, |s| {
                     let far = distance(s.at, at);
                     if far < reach as i64 && best.as_ref().is_none_or(|b| far < b.0) {
-                        let all = names(tile_part(&tile.bytes, part::NAMES));
-                        let name = s.name.checked_sub(1).and_then(|n| all.get(n as usize)).copied().unwrap_or("");
+                        let name = name(tile_part(&tile.bytes, part::NAMES), s.name).unwrap_or("");
                         best = Some((far, s.kind, s.at, name.into()));
                         height = None;
                     }

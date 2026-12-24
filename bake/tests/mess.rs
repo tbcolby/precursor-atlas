@@ -159,7 +159,7 @@ fn a_huge_wood() {
         ring(10.0 + (i % 20) as f64 * 0.01 - 0.095, 45.0 + (i / 20) as f64 * 0.01 - 0.075, 0.002, 60, "inner");
     }
     let text = format!("<osm version='0.6'>{nodes}{ways}<relation id='1'>{members}<tag k='type' v='multipolygon'/><tag k='natural' v='wood'/><tag k='name' v='Great Wood'/></relation></osm>");
-    let world = osm::read_from(&mut atlas_bake::xml::Xml(&text), "Wood", Some(Cut { lat: 45.0, lon: 10.0, km: 3.0 })).unwrap();
+    let world = osm::read_from(&mut atlas_bake::xml::Xml::from(&text[..]), "Wood", Some(Cut { lat: 45.0, lon: 10.0, km: 3.0 })).unwrap();
     assert_eq!(world.areas.len(), 1);
     assert!(world.areas[0].rings.len() < 100, "only the clearings in view");
     let (bytes, _) = build::build(&world);

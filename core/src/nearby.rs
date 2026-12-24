@@ -9,11 +9,11 @@ use precursor_appkit_core::keys::Key;
 
 use crate::atlas::{about, capital, Atlas, Page};
 use crate::canvas::{Rect, P};
-use crate::font::{BOLD, PLAIN_TEXT, TITLE, WIDE};
+use crate::font::{self, BOLD, PLAIN_TEXT, TITLE, WIDE};
 use crate::format::Kind;
 use crate::hours::{self, brief, moment, Hours, State, DAY, DAYS, WEEK};
 use crate::near::{self, Near, GROUPS};
-use crate::pages::{chosen, first, foot, head, more, EDGE, TALL};
+use crate::pages::{chosen, first, foot, head, more, EDGE, tall};
 use crate::route::{wind, WINDS};
 use crate::saved::Place;
 use crate::say;
@@ -156,8 +156,8 @@ impl Atlas {
         }
         let c = &mut self.page;
         for (i, (name, _)) in GROUPS.iter().enumerate() {
-            let y = 38 + i as i32 * TALL;
-            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            let y = 38 + i as i32 * tall();
+            chosen(c, Rect::new(4, y, c.w - 5, y + tall() - 3), i == sel);
             for (k, &row) in near::sign(i).iter().enumerate() {
                 c.put_bits(EDGE + 2, y + 13 + k as i32, row as u32, true);
             }
@@ -166,7 +166,9 @@ impl Atlas {
             BOLD.text_right(c, c.w - EDGE, y + 5, d);
             PLAIN_TEXT.text_right(c, c.w - EDGE, y + 20, w);
         }
-        PLAIN_TEXT.wrap(c, EDGE, 38 + GROUPS.len() as i32 * TALL + 10, c.w - 2 * EDGE, 3, "Counted in a straight line from the cross on the map. Shown is the nearest of each.");
+        if !font::is_big() {
+            PLAIN_TEXT.wrap(c, EDGE, 38 + GROUPS.len() as i32 * tall() + 10, c.w - 2 * EDGE, 3, "Counted in a straight line from the cross on the map. Shown is the nearest of each.");
+        }
         foot(c, &["Enter list them", "Backspace the map"]);
     }
 
@@ -191,12 +193,12 @@ impl Atlas {
             let y = TITLE.wrap(c, EDGE, y + 12, c.w - 2 * EDGE, 2, what) + 6;
             PLAIN_TEXT.wrap(c, EDGE, y, c.w - 2 * EDGE, 4, tip);
         }
-        let rows = ((c.h - y - 22) / TALL) as usize;
+        let rows = ((c.h - y - 22) / tall()) as usize;
         let from = first(sel, list.len(), rows);
         for (i, r) in list.iter().enumerate().skip(from).take(rows) {
-            let top = y + (i - from) as i32 * TALL;
+            let top = y + (i - from) as i32 * tall();
             let c = &mut self.page;
-            chosen(c, Rect::new(4, top, c.w - 5, top + TALL - 3), i == sel);
+            chosen(c, Rect::new(4, top, c.w - 5, top + tall() - 3), i == sel);
             for (k, &row) in signs::for_kind(r.near.kind).iter().enumerate() {
                 c.put_bits(EDGE, top + 12 + k as i32, row as u32, true);
             }
@@ -208,7 +210,7 @@ impl Atlas {
             PLAIN_TEXT.text(c, 30, top + 20, &PLAIN_TEXT.fit(&r.line, c.w - EDGE - 30 - 10 - PLAIN_TEXT.width(w)));
         }
         let c = &mut self.page;
-        more(c, from, rows, list.len(), y, y + rows as i32 * TALL);
+        more(c, from, rows, list.len(), y, y + rows as i32 * tall());
         if keeps {
             foot(c, &["Enter see it", if only_open { "O show all" } else { "O only open" }, "Left Right hour", "N now"]);
         } else {

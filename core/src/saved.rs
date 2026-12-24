@@ -110,6 +110,8 @@ pub struct Saved {
     /// Millimeters of a step, 0 as long as nobody has walked, and whether not to count them.
     pub stride: u32,
     pub no_steps: bool,
+    /// Large letters on every page.
+    pub big: bool,
     /// How the map is drawn: 0 engraved, 1 bold, 2 night, 3 hiking.
     pub look: u8,
     /// 0 on foot, 1 by bike, 2 by car.

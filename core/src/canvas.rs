@@ -186,20 +186,27 @@ pub struct Canvas {
     pub h: i32,
     stride: usize,
     pub bits: Vec<u32>,
+    /// For tests: where each text is that can be seen.
+    pub texts: Option<Vec<(Rect, alloc::string::String)>>,
 }
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Self {
         let (w, h) = (w.max(1), h.max(1));
         let stride = (w as usize).div_ceil(32);
-        Self { w, h, stride, bits: alloc::vec![0; stride * h as usize] }
+        Self { w, h, stride, bits: alloc::vec![0; stride * h as usize], texts: None }
     }
 
     pub fn stride(&self) -> usize { self.stride }
 
     pub fn area(&self) -> Rect { Rect::new(0, 0, self.w - 1, self.h - 1) }
 
-    pub fn clear(&mut self) { self.bits.fill(0); }
+    pub fn clear(&mut self) {
+        self.bits.fill(0);
+        if let Some(t) = &mut self.texts {
+            t.clear();
+        }
+    }
 
     /// Move everything, so that what was at `(dx, dy)` comes to the corner. What comes in is light.
     pub fn scroll(&mut self, dx: i32, dy: i32) {
@@ -250,6 +257,16 @@ impl Canvas {
 
     pub fn row(&self, y: i32) -> &[u32] { &self.bits[y as usize * self.stride..][..self.stride] }
 
+    /// Nothing is right of the edge.
+    pub fn trim_row(&mut self, y: i32) {
+        if self.w % 32 != 0 {
+            let m = (1u32 << (self.w % 32)) - 1;
+            if let Some(last) = self.row_mut(y).last_mut() {
+                *last &= m;
+            }
+        }
+    }
+
     pub fn row_mut(&mut self, y: i32) -> &mut [u32] { &mut self.bits[y as usize * self.stride..][..self.stride] }
 
     pub fn get(&self, x: i32, y: i32) -> bool {
@@ -287,6 +304,9 @@ impl Canvas {
     }
 
     pub fn fill(&mut self, r: Rect, on: bool) {
+        if let (Some(t), false) = (&mut self.texts, on) {
+            t.retain(|t| !t.0.meets(&r));
+        }
         for y in r.y0.max(0)..=r.y1.min(self.h - 1) {
             self.span(y, r.x0, r.x1, on);
         }
@@ -485,6 +505,9 @@ pub fn changes(now: &Canvas, shown: &mut Canvas, fresh: bool, mut out: impl FnMu
     let mut wiped: Vec<Rect> = Vec::new();
     for top in (0..now.h as usize).step_by(BLOCK_H) {
         let rows = top..(top + BLOCK_H).min(now.h as usize);
+        if now.bits[rows.start * n..rows.end * n] == shown.bits[rows.start * n..rows.end * n] {
+            continue;
+        }
         for i in (0..n).step_by(BLOCK_W) {
             let (mut mend, mut anew) = (0, RECT_US + 32 * rows.len() as u32);
             for y in rows.clone() {

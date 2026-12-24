@@ -35,6 +35,7 @@ struct RawWay {
 }
 
 struct Relation {
+    id: i64,
     members: Vec<Member>,
     tags: Tags,
 }
@@ -495,13 +496,13 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
                 }
                 seen = [seen[0].min(lon), seen[1].min(lat), seen[2].max(lon), seen[3].max(lat)];
             }
-            Item::Relation { members, tags, .. } => {
+            Item::Relation { id, members, tags } => {
                 let shape = tag(&tags, "type") == "multipolygon" && matters(&tags);
                 if shape {
                     asked.extend(members.iter().filter(|m| m.sort == Sort::Way).map(|m| (m.id, 0xFF)));
                 }
                 if shape || tag(&tags, "type") == "restriction" {
-                    relations.push(Relation { members, tags });
+                    relations.push(Relation { id, members, tags });
                 }
             }
             Item::Way { .. } => {}
@@ -552,8 +553,10 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
     // A shape round the whole frame may be made of ways that each lie beside it.
     let touches = |r: &Relation| r.members.iter().filter_map(|m| asked.get(&m.id)).fold(0xFF, |a, s| a & s) == 0;
     relations.retain(|r| tag(&r.tags, "type") == "restriction" || touches(r));
-    let mut kept: std::collections::HashSet<i64> = std::collections::HashSet::new();
-    ways.retain(|w| kept.insert(w.id));
+    // Files put together from several say some things twice, and some of them cut short.
+    once(&mut relations, |r| (r.id, r.members.len()));
+    once(&mut ways, |w| (w.id, w.nodes.len()));
+    let kept: std::collections::HashSet<i64> = ways.iter().map(|w| w.id).collect();
     let mut more: std::collections::HashSet<i64> = std::collections::HashSet::new();
     for r in relations.iter().filter(|r| tag(&r.tags, "type") == "multipolygon") {
         more.extend(r.members.iter().filter(|m| m.sort == Sort::Way && !kept.contains(&m.id)).map(|m| m.id));
@@ -573,7 +576,6 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
     ids.dedup();
     let mut places = vec![None; ids.len()];
     let mut points = Vec::new();
-    // Files put together from several say some things twice.
     let mut told = std::collections::HashSet::new();
     feed.pass(NODES, &mut |i| {
         if let Item::Node { id, lon, lat, tags } = i {
@@ -588,6 +590,25 @@ fn gather(feed: &mut dyn Feed, cut: Option<Cut>) -> Result<Raw, String> {
         Ok(())
     })?;
     Ok(Raw { frame, points, ways, relations, ids, places })
+}
+
+/// Of things with the same number keep one, the longest, where the first of them stood.
+fn once<T>(all: &mut Vec<T>, of: impl Fn(&T) -> (i64, usize)) {
+    let mut first: HashMap<i64, usize> = HashMap::new();
+    let mut n = 0;
+    for i in 0..all.len() {
+        let (id, long) = of(&all[i]);
+        match first.get(&id) {
+            Some(&k) if long > of(&all[k]).1 => all.swap(k, i),
+            Some(_) => {}
+            None => {
+                first.insert(id, n);
+                all.swap(n, i);
+                n += 1;
+            }
+        }
+    }
+    all.truncate(n);
 }
 
 /// A square around a place, in degrees.
@@ -641,7 +662,7 @@ fn on_map(raw: &Raw, nodes: &[i64]) -> Vec<Vec<Dot>> {
 }
 
 /// Make a map of an `.osm` file. `title` is what the map is called.
-pub fn read(text: &str, title: &str) -> Result<World, String> { read_from(&mut Xml(text), title, None) }
+pub fn read(text: &str, title: &str) -> Result<World, String> { read_from(&mut Xml::from(text), title, None) }
 
 /// Make a map of a file of any kind, or of a part of it.
 pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<World, String> {

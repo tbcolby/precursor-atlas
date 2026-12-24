@@ -9,7 +9,7 @@ use atlas_core::route::{nearest, way};
 const FENNEL: &str = include_str!("../fixtures/fennel.osm");
 const PACKED: &[u8] = include_bytes!("../fixtures/fennel.osm.pbf");
 
-fn world(text: &str, cut: Option<Cut>) -> World { osm::read_from(&mut Xml(text), "x", cut).unwrap() }
+fn world(text: &str, cut: Option<Cut>) -> World { osm::read_from(&mut Xml::from(text), "x", cut).unwrap() }
 
 #[test]
 fn packed_and_plain_are_the_same_map() {
@@ -103,7 +103,7 @@ fn what_only_passes_through_is_there() {
     let names: Vec<_> = w.things.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["", "Wide Wood"]);
     assert!(w.things.iter().all(|t| t.at.0 < w.max.0 && t.at.1 < w.max.1 && t.at.0 >= 0 && t.at.1 >= 0));
-    let e = osm::read_from(&mut Xml(ROUND), "x", Some(Cut { lat: 10.0, lon: 10.0, km: 5.0 })).err().unwrap();
+    let e = osm::read_from(&mut Xml::from(ROUND), "x", Some(Cut { lat: 10.0, lon: 10.0, km: 5.0 })).err().unwrap();
     assert!(e.contains("nothing around there") && e.contains("49.000,-31.000 to 51.000,-29.000"), "{e}");
 }
 

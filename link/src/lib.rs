@@ -18,7 +18,7 @@ pub enum Ask {
     Look,
     /// Part of a map: `len` bytes from `at`.
     Part { id: String, at: u32, len: u32 },
-    /// Make a map of a place: a zip code, or a latitude and longitude. The computer
+    /// Make a map of a place: a zip code, a few of them, or a latitude and longitude. The computer
     /// has to look for it on the internet.
     Make { place: String, quarter_miles: u32 },
     /// The walk that is offered, a GPX file.

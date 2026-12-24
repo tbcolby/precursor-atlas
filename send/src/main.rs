@@ -15,6 +15,7 @@ Hands a map or a walk to Atlas on a Precursor.
 
   atlas-send town.map --lan               a map you made with bake
   atlas-send --zip 12345 --miles 1 --lan  look up a zip code, fetch and make its map
+  atlas-send --zip 12345,12346 --lan      one map with a mile around both
   atlas-send --at 51.5,-0.12 --lan        the same for a latitude and longitude
   atlas-send --lan                        wait for a zip code typed on the Precursor
 
@@ -28,6 +29,7 @@ A walk that the Precursor sends is written into the folder you start this in.
   --port N     another port than 7766
   --save FILE  also keep the map that was made as a file
 
+Up to four zip codes make one map, if they are close enough together.
 A zip code goes to zippopotam.us, and the square around it to overpass-api.de, a server
 of OpenStreetMap. Without a zip code or a place, nothing is asked of the internet until
 your Precursor asks for one.";

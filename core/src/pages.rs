@@ -4,9 +4,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::atlas::{about, capital, Aim, Atlas, Corner, Do, Item, Page, MENU, STARTS, STRIP};
+use crate::atlas::{about, capital, Aim, Atlas, Corner, Do, Item, Page, MENU, STARTS, strip};
 use crate::canvas::{clip_line, distance, isqrt, Canvas, Rect, P};
-use crate::font::{Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
+use crate::font::{self, room as big, Style, BOLD, HUGE, PLAIN_TEXT, SLANT, TITLE, WIDE};
 use crate::format::{Kind, Mode, Road};
 use crate::keepup;
 use crate::look::Look;
@@ -20,7 +20,7 @@ use crate::view::View;
 pub(crate) const EDGE: i32 = 12;
 /// Height of a row in a list, of one line and of two.
 const ROW: i32 = 26;
-pub(crate) const TALL: i32 = 38;
+pub(crate) fn tall() -> i32 { font::room(38, 44) }
 
 pub(crate) const HELP: [(&str, &[(&str, &str)]); 9] = [
     ("On the map", &[
@@ -84,7 +84,7 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 9] = [
         ("Up Down", "a little further along, or not so far"),
         ("Left", "not past that corner yet. It waits there for your Enter."),
         ("F3", "off the way: say where you are, and it starts again from there"),
-        ("", "Steps say how far, not where: it takes it that you follow the way. In Settings you can turn it off. Counting keeps your Precursor awake while you are on a way, so clear the way when you're done (F3, C)."),
+        ("", "Steps say how far, not where. Counting takes power: clear the way when you're done (F3, C), or turn it off in Settings."),
     ]),
     ("Trips", &[
         ("F1, Trips", "several stops, a loop walk, and the trips you kept"),
@@ -99,7 +99,7 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 9] = [
         ("F1, Maps", "the maps you have. Enter opens one."),
         ("D", "deletes a map, after asking"),
         ("Get a map", "from your computer, on the same network. There, start atlas-send --lan. It shows an address and a code to type here."),
-        ("Zip code", "type one and some miles, and your computer looks up the place, fetches its streets and sends the map."),
+        ("Zip code", "type one, or up to four that lie together, and some miles. Your computer looks them up, fetches the streets and sends one map."),
         ("", "If the line breaks, nothing is lost: get the same map again and it goes on. A map that is here needs no network."),
     ]),
 ];
@@ -164,7 +164,9 @@ impl Atlas {
     fn paint_map(&mut self, open: &Page) {
         let view = self.view();
         self.paint_land(&view);
+        let texts = self.page.texts.take().map(|_| Vec::new());
         self.page.clone_from(&self.land);
+        self.page.texts = texts;
         let mid = (view.w / 2, view.h / 2);
         if let Page::Measure = open {
             let c = &mut self.page;
@@ -219,11 +221,12 @@ impl Atlas {
         }
         let w = self.page.w;
         let lines = BOLD.lines(word, w - 48, 3);
-        let high = lines.len() as i32 * 14 + 10;
+        let pitch = big(14, 17);
+        let high = lines.len() as i32 * pitch + 10;
         let r = Rect::new(12, top - high - 8, w - 13, top - 8);
         boxed(&mut self.page, r);
         for (i, l) in lines.iter().enumerate() {
-            BOLD.text_centre(&mut self.page, w / 2, r.y0 + 6 + i as i32 * 14, l);
+            BOLD.text_centre(&mut self.page, w / 2, r.y0 + 6 + i as i32 * pitch, l);
         }
     }
 
@@ -237,7 +240,7 @@ impl Atlas {
     }
 
     fn paint_strip(&mut self) -> i32 {
-        let top = self.panel(STRIP);
+        let top = self.panel(strip());
         let ask = match &self.aim {
             Aim::Look => None,
             Aim::Start { .. } | Aim::Here { .. } => Some("Point to the start, then Enter"),
@@ -252,7 +255,7 @@ impl Atlas {
         TITLE.text(c, EDGE, top + 7, &TITLE.fit(title, w - 2 * EDGE));
         let room = w - 2 * EDGE - used - 10;
         if ask.is_none() && room > 40 {
-            PLAIN_TEXT.text(c, EDGE + used + 10, top + 10, &PLAIN_TEXT.fit(&line, room));
+            PLAIN_TEXT.text(c, EDGE + used + 10, top + big(10, 7), &PLAIN_TEXT.fit(&line, room));
         }
         let keys = if self.trip.is_some() { ["F1 menu", "F2 find", "F3 your way", "Enter more"] } else { ["F1 menu", "F2 find", "F3 way", "Enter more"] };
         foot(c, &keys);
@@ -260,7 +263,8 @@ impl Atlas {
     }
 
     fn paint_card(&mut self, name: &str, line: &str, list: &[Do], sel: usize, at: P) -> i32 {
-        let rows = list.len() as i32 * 22;
+        let pitch = big(22, 24);
+        let rows = list.len() as i32 * pitch;
         let top = self.panel(52 + rows + 6);
         let c = &mut self.page;
         let room = c.w - 2 * EDGE;
@@ -282,48 +286,50 @@ impl Atlas {
                 Do::Buses => "Buses and trains near it",
                 Do::Hours(_) => "When it is open",
             };
-            let y = top + 50 + i as i32 * 22;
-            chosen(c, Rect::new(4, y, c.w - 5, y + 20), i == sel);
-            BOLD.text(c, EDGE + 14, y + 6, text);
+            let y = top + 50 + i as i32 * pitch;
+            chosen(c, Rect::new(4, y, c.w - 5, y + pitch - 2), i == sel);
+            BOLD.text(c, EDGE + 14, y + big(6, 4), text);
         }
         top
     }
 
     fn paint_route(&mut self) -> i32 {
         let ride = self.has_times();
-        let top = self.panel(if ride { 108 } else { 92 });
+        let columns = big(4, 3) as usize;
+        let rows = 8usize.div_ceil(columns) as i32 + ride as i32;
+        let pitch = big(16, 18);
+        let top = self.panel(60 + big(0, 6) + rows * pitch);
         let miles = self.miles;
         let Some(t) = &self.trip else { return top };
         let c = &mut self.page;
         let room = c.w - 2 * EDGE;
         let (from, title) = crate::trips::heading(&t.journey);
-        PLAIN_TEXT.text(c, EDGE, top + 10, &PLAIN_TEXT.fit(&from, room));
-        TITLE.text(c, EDGE, top + 23, &TITLE.fit(&title, room));
+        PLAIN_TEXT.text(c, EDGE, top + big(10, 7), &PLAIN_TEXT.fit(&from, room));
+        TITLE.text(c, EDGE, top + big(23, 24), &TITLE.fit(&title, room));
         let line = format!("{}, {}, about {}", say::mode(t.route.mode), say::distance(t.route.length as u64, miles), say::time(t.route.cost));
-        BOLD.text(c, EDGE, top + 43, &line);
+        BOLD.text(c, EDGE, top + 43, &BOLD.fit(&line, room));
         let next = match t.route.mode {
             Mode::Foot => "M by bike",
             Mode::Bike => "M by car",
             Mode::Car => "M on foot",
         };
         let new = if t.journey.round > 0 { "N another" } else if t.journey.stops.iter().any(|s| !s.name.is_empty()) { "N the stops" } else { "N new way" };
-        for (row, keys) in [["Enter start", "T turns", next, "X back"], [new, "C clear", "S keep it", "G send it"]].iter().enumerate() {
-            for (i, k) in keys.iter().enumerate() {
-                PLAIN_TEXT.text(c, EDGE + i as i32 * (room / 4 + 2), top + 62 + row as i32 * 16, k);
-            }
+        let first = top + big(62, 64);
+        for (i, k) in ["Enter start", "T turns", next, "X back", new, "C clear", "S keep it", "G send it"].iter().enumerate() {
+            PLAIN_TEXT.text(c, EDGE + (i % columns) as i32 * (room / columns as i32 + 2), first + (i / columns) as i32 * pitch, k);
         }
         if ride {
-            PLAIN_TEXT.text(c, EDGE, top + 94, "B by bus and train");
+            PLAIN_TEXT.text(c, EDGE, first + (rows - 1) * pitch, "B by bus and train");
         }
         top
     }
 
     fn paint_looks(&mut self) -> i32 {
-        let top = self.panel(38 + Look::ALL.len() as i32 * 36);
+        let top = self.panel(38 + Look::ALL.len() as i32 * big(36, 40));
         let c = &mut self.page;
         for (i, l) in Look::ALL.iter().enumerate() {
-            let y = top + 11 + i as i32 * 36;
-            chosen(c, Rect::new(4, y, c.w - 5, y + 33), *l == self.look);
+            let y = top + 11 + i as i32 * big(36, 40);
+            chosen(c, Rect::new(4, y, c.w - 5, y + big(33, 37)), *l == self.look);
             TITLE.text(c, EDGE + 6, y + 4, l.name());
             PLAIN_TEXT.text(c, EDGE + 6, y + 20, l.about());
         }
@@ -350,6 +356,7 @@ impl Atlas {
                 (_, false) => "No".into(),
                 _ => format!("Yes. One is about {}", say::step(self.step_length(), self.miles)),
             }),
+            ("Large letters", if self.big { "Yes" } else { "No" }.into()),
         ];
         let c = &mut self.page;
         let mut y = 40;
@@ -359,7 +366,7 @@ impl Atlas {
             PLAIN_TEXT.text(c, EDGE + 6, y + 23, now);
             y += 44;
         }
-        PLAIN_TEXT.wrap(c, EDGE, y + 8, c.w - 2 * EDGE, 6, if sel < 2 { "\"There\" is the place of the map that is open. Each map can be another country." } else { "While you walk a way on foot, the motion sensor feels your steps and Atlas moves you along. How long a step is, it learns each time you say that you are at a corner. That is all it keeps of them." });
+        PLAIN_TEXT.wrap(c, EDGE, y + 8, c.w - 2 * EDGE, 6, if sel < 2 { "\"There\" is the place of the map that is open. Each map can be another country." } else if sel == 3 { "On every page and on the map. Pages show a little less at once." } else { "While you walk a way on foot, the motion sensor feels your steps and Atlas moves you along. How long a step is, it learns each time you say that you are at a corner. That is all it keeps of them." });
         foot(c, &["Left Right change", "Up Down line", "Backspace the map"]);
     }
 
@@ -411,7 +418,7 @@ impl Atlas {
 
     fn greet(&mut self) {
         let (w, h) = (self.page.w, self.page.h);
-        let r = Rect::new(18, h - STRIP - 164, w - 19, h - STRIP - 14);
+        let r = Rect::new(18, h - strip() - 164, w - 19, h - strip() - 14);
         boxed(&mut self.page, r);
         let (title, credit) = (self.map.header.title.clone(), self.map.header.credit.clone());
         let c = &mut self.page;
@@ -493,11 +500,11 @@ impl Atlas {
             if let Some((turn, (what, onto))) = then {
                 arrow(c, (30, base + 30), 11, turn);
                 let to = if onto.is_empty() { t.journey.to.name.clone() } else { onto };
-                PLAIN_TEXT.text(c, 56, base + 14, &format!("Then: {}", what.to_lowercase()));
+                PLAIN_TEXT.text(c, 56, base + big(14, 9), &format!("Then: {}", what.to_lowercase()));
                 TITLE.text(c, 56, base + 28, &TITLE.fit(&to, w - 56 - EDGE));
             }
         }
-        foot(c, &["Enter I'm at the corner", "Up Down more or less far", "F3 lost"]);
+        foot(c, &["Enter I'm at the corner", "F3 lost", "Up Down more or less far"]);
         // Over the picture: the words below are needed.
         self.say_word_above(76);
     }
@@ -537,7 +544,7 @@ impl Atlas {
                     let y = 32 + i as i32 * 30;
                     chosen(c, Rect::new(4, y, c.w - 5, y + 27), i == *sel);
                     TITLE.text(c, EDGE + 14, y + 7, text);
-                    PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 10, key);
+                    PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + big(10, 7), key);
                 }
                 foot(&mut self.page, &["Enter open", "Backspace the map"]);
             }
@@ -584,13 +591,13 @@ impl Atlas {
                 let mut y = 42;
                 for (key, what) in lines {
                     if key.is_empty() {
-                        y = PLAIN_TEXT.wrap(c, EDGE, y + 6, c.w - 2 * EDGE, 3, what) + 8;
+                        y = PLAIN_TEXT.wrap(c, EDGE, y + 6, c.w - 2 * EDGE, big(3, 8) as usize, what) + 8;
                         continue;
                     }
                     BOLD.text(c, EDGE, y, key);
-                    y = PLAIN_TEXT.wrap(c, 108, y, c.w - 108 - EDGE, 4, what) + 12;
+                    y = PLAIN_TEXT.wrap(c, big(108, 120), y, c.w - big(108, 120) - EDGE, big(4, 9) as usize, what) + big(12, 8);
                 }
-                PLAIN_TEXT.text_right(c, c.w - EDGE, 10, &format!("{} of {}", page + 1, HELP.len()));
+                PLAIN_TEXT.text_right(c, c.w - EDGE, font::room(10, 6), &format!("{} of {}", page + 1, HELP.len()));
                 foot(c, &["Down more", "Up back", "Backspace the map"]);
             }
             Page::About => {
@@ -643,12 +650,12 @@ impl Atlas {
             SLANT.text(c, EDGE, y - 4, "Nothing quite like that. Close to it:");
             y += 14;
         }
-        let rows = ((c.h - y - 22) / TALL) as usize;
+        let rows = ((c.h - y - 22) / tall()) as usize;
         let from = first(sel, self.found.hits.len(), rows);
         for (i, h) in self.found.hits.iter().enumerate().skip(from).take(rows) {
-            let top = y + (i - from) as i32 * TALL;
+            let top = y + (i - from) as i32 * tall();
             let r = &h.record;
-            chosen(c, Rect::new(4, top, w - 5, top + TALL - 3), i == sel);
+            chosen(c, Rect::new(4, top, w - 5, top + tall() - 3), i == sel);
             if r.kind != Kind::Street && !r.kind.is_nature() && !r.kind.is_settled() {
                 for (k, &row) in signs::for_kind(r.kind).iter().enumerate() {
                     c.put_bits(EDGE, top + 12 + k as i32, row as u32, true);
@@ -673,7 +680,7 @@ impl Atlas {
             };
             PLAIN_TEXT.text(c, 30, top + 20, &PLAIN_TEXT.fit(&capital(&about(what, &h.town, r.near)), w - 30 - 90));
         }
-        more(c, from, rows, self.found.hits.len(), y, y + rows as i32 * TALL);
+        more(c, from, rows, self.found.hits.len(), y, y + rows as i32 * tall());
         foot(c, &["Up Down choose", "Enter go there"]);
     }
 
@@ -684,8 +691,8 @@ impl Atlas {
         let miles = self.miles;
         let line = format!("{}, {}", say::distance(t.route.length as u64, miles), say::time(t.route.cost));
         let w = self.page.w;
-        PLAIN_TEXT.text_right(&mut self.page, w - EDGE, 10, &line);
-        let rows = ((self.page.h - 36 - 20) / TALL) as usize;
+        PLAIN_TEXT.text_right(&mut self.page, w - EDGE, font::room(10, 6), &line);
+        let rows = ((self.page.h - 36 - 20) / tall()) as usize;
         let from = first(sel, steps.len(), rows);
         for (i, s) in steps.iter().enumerate().skip(from).take(rows) {
             let name = s.name.map(|n| name_of(&mut self.map, n)).unwrap_or_default();
@@ -694,16 +701,16 @@ impl Atlas {
                 onto.clone_from(&t.journey.to.name);
             }
             let c = &mut self.page;
-            let y = 36 + (i - from) as i32 * TALL;
-            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            let y = 36 + (i - from) as i32 * tall();
+            chosen(c, Rect::new(4, y, c.w - 5, y + tall() - 3), i == sel);
             arrow(c, (25, y + 17), 10, s.turn);
-            PLAIN_TEXT.text(c, 48, y + 4, &what);
+            PLAIN_TEXT.text(c, 48, y + big(4, 2), &what);
             let far = if s.length == 0 { String::new() } else { say::distance(s.length as u64, miles) };
             BOLD.text_right(c, c.w - EDGE, y + 20, &far);
-            TITLE.text(c, 48, y + 16, &TITLE.fit(&onto, c.w - 48 - EDGE - BOLD.width(&far) - 8));
+            TITLE.text(c, 48, y + big(16, 20), &TITLE.fit(&onto, c.w - 48 - EDGE - BOLD.width(&far) - 8));
         }
         let c = &mut self.page;
-        more(c, from, rows, steps.len(), 36, 36 + rows as i32 * TALL);
+        more(c, from, rows, steps.len(), 36, 36 + rows as i32 * tall());
         foot(c, &["Enter go on from here", "Backspace the map"]);
     }
 
@@ -752,7 +759,10 @@ pub(crate) fn head(c: &mut Canvas, title: &str) {
 
 /// Keys and what they do, spread over the last line.
 pub(crate) fn foot(c: &mut Canvas, keys: &[&str]) {
-    let y = c.h - 14;
+    let y = c.h - PLAIN_TEXT.height() - 3;
+    // As many as there is room for, the last ones first to go.
+    let wide = |n: usize| keys[..n].iter().map(|k| PLAIN_TEXT.width(k) + 8).sum::<i32>() - 8;
+    let keys = &keys[..(1..=keys.len()).rev().find(|&n| wide(n) <= c.w - 2 * EDGE).unwrap_or(1)];
     let total: i32 = keys.iter().map(|k| PLAIN_TEXT.width(k)).sum();
     let gap = if keys.len() > 1 { ((c.w - 2 * EDGE - total) / (keys.len() as i32 - 1)).min(28) } else { 0 };
     let mut x = EDGE;

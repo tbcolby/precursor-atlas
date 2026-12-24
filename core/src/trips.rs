@@ -9,12 +9,12 @@ use precursor_appkit_core::keys::Key;
 
 use crate::atlas::{Aim, Atlas, Page, Trip};
 use crate::canvas::{clip_line, distance, Canvas, Rect, P};
-use crate::font::{BOLD, HUGE, PLAIN_TEXT, TITLE};
+use crate::font::{self, BOLD, HUGE, PLAIN_TEXT, TITLE};
 use crate::format::{Mode, Road};
 use crate::gpx::{self, Track};
 use crate::map::Map;
 use crate::maps::Want;
-use crate::pages::{chosen, field, first, foot, head, more, EDGE, TALL};
+use crate::pages::{chosen, field, first, foot, head, more, EDGE, tall};
 use crate::route::{wind, Route, Step, Turn};
 use crate::saved::{clip, Journey, KeptTrip, Place, LONGEST_NOTE, MOST_TRIPS};
 use crate::say;
@@ -189,8 +189,10 @@ impl Atlas {
 
     fn find_round(&mut self, at: P, want: u32, turn: usize, not: u32) {
         self.artist.forget();
-        self.map.for_ways();
-        let Some((turn, r)) = trip::round(&mut self.map, at, self.mode, want, turn, not) else {
+        self.map.for_loops();
+        let found = trip::round(&mut self.map, at, self.mode, want, turn, not);
+        self.map.found();
+        let Some((turn, r)) = found else {
             self.word = if not > 0 { "There is no other loop walk of that length from here" } else { "There is no loop walk of that length from here. Try another length, or begin elsewhere." }.into();
             return;
         };
@@ -376,22 +378,22 @@ impl Atlas {
         let rows = self.shelf_of_trips();
         let n = rows.len();
         let c = &mut self.page;
-        let fit = ((c.h - 36 - 24) / TALL) as usize;
+        let fit = ((c.h - 36 - 24) / tall()) as usize;
         let from = first(sel, n, fit);
         for (i, r) in rows.iter().enumerate().skip(from).take(fit) {
-            let y = 36 + (i - from) as i32 * TALL;
-            chosen(c, Rect::new(4, y, c.w - 5, y + TALL - 3), i == sel);
+            let y = 36 + (i - from) as i32 * tall();
+            chosen(c, Rect::new(4, y, c.w - 5, y + tall() - 3), i == sel);
             let (title, line) = match r {
                 Shelf::Plan if self.plan.places.is_empty() => ("Several stops".to_string(), "Atlas finds the best order".to_string()),
                 Shelf::Plan => ("Several stops".into(), format!("You have put together {}", self.plan.places.len())),
-                Shelf::Round => ("A loop walk".into(), "As long as you like, and back where you began".into()),
+                Shelf::Round => ("A loop walk".into(), "As long as you like, and back".into()),
                 Shelf::Kept(k) => (self.trips[*k].journey.name.clone(), describe(&self.trips[*k])),
-                Shelf::Take => ("Get a walk from your computer".into(), "A GPX file, from the program atlas-send".into()),
+                Shelf::Take => ("Get a walk from your computer".into(), "A GPX file, by atlas-send".into()),
             };
             TITLE.text(c, EDGE + 6, y + 3, &TITLE.fit(&title, c.w - 2 * EDGE - 12));
             PLAIN_TEXT.text(c, EDGE + 6, y + 20, &PLAIN_TEXT.fit(&line, c.w - 2 * EDGE - 12));
         }
-        more(c, from, fit, n, 36, 36 + fit as i32 * TALL);
+        more(c, from, fit, n, 36, 36 + fit as i32 * tall());
         if matches!(rows.get(sel), Some(Shelf::Kept(_))) { foot(c, &["Enter open", "D delete", "Backspace the map"]) } else { foot(c, &["Enter open", "Backspace the map"]) }
         self.say_word();
     }
@@ -426,7 +428,7 @@ impl Atlas {
         PLAIN_TEXT.text_right(c, w - EDGE, base + 8, "O change");
         BOLD.text(c, EDGE, base + 24, if self.plan.home { "And back to the start at the end" } else { "Ends at the last one" });
         PLAIN_TEXT.text_right(c, w - EDGE, base + 24, "H change");
-        PLAIN_TEXT.text(c, EDGE, base + 46, "Left and Right move a stop up and down the list.");
+        PLAIN_TEXT.text(c, EDGE, base + 46, if font::is_big() { "Left and Right move a stop" } else { "Left and Right move a stop up and down the list." });
         foot(c, &["Enter find the way", "A add", "D take out", "Backspace"]);
         self.say_word_above(base);
     }
