@@ -353,6 +353,8 @@ pub fn build(world: &World) -> (Vec<u8>, Sizes) {
     let graph = crate::graph::build(world, &index);
     let mut sections: Vec<Vec<u8>> = vec![tiles, index.root, index.pages, index.records, graph.edges, graph.junctions, graph.grid];
     sections.extend(graph.modes);
+    let (places, hours) = crate::places::build(world, &index.of_thing);
+    sections.extend([places, hours]);
     let mut head = Header {
         min: world.min,
         max: world.max,
@@ -375,6 +377,6 @@ pub fn build(world: &World) -> (Vec<u8>, Sizes) {
     head.id = crc32(&body);
     let mut file = head.write();
     file.extend(body);
-    let names = ["tiles", "word root", "words", "records", "edges", "junctions", "grid", "foot", "bike", "car"];
+    let names = ["tiles", "word root", "words", "records", "edges", "junctions", "grid", "foot", "bike", "car", "places", "hours"];
     (file, Sizes(names.into_iter().zip(sections.iter().map(|s| s.len())).collect()))
 }

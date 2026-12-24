@@ -12,7 +12,10 @@ use crate::draw::Artist;
 use crate::format::{each_spot, names, part, tile_part, Kind, Mode};
 use crate::label::Placed;
 use crate::map::Map;
+use crate::hours::Hours;
 use crate::maps::{Form, Line, Order};
+use crate::near::Near;
+use crate::nearby::Row;
 use crate::route::{self, Edge, Route};
 use crate::saved::{clip, mode, Journey, Left, LoadError, Pin, Place, Saved, LONGEST_NOTE, MOST_LEFT, MOST_PINS, VERSION};
 use crate::say;
@@ -64,11 +67,13 @@ pub(crate) enum Do {
     Unpin,
     IAmHere,
     Measure,
+    Hours(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Item {
     Find,
+    Near,
     Way,
     Where,
     Pins,
@@ -81,7 +86,7 @@ pub(crate) enum Item {
     Leave,
 }
 
-pub(crate) const MENU: [Item; 11] = [Item::Find, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Units, Item::Help, Item::About, Item::Leave];
+pub(crate) const MENU: [Item; 12] = [Item::Find, Item::Near, Item::Way, Item::Where, Item::Pins, Item::Measure, Item::Whole, Item::Maps, Item::Units, Item::Help, Item::About, Item::Leave];
 
 /// Ways to say where one starts.
 pub(crate) const STARTS: [&str; 3] = ["Two streets that cross", "Find a name", "Point to it on the map"];
@@ -91,6 +96,12 @@ pub(crate) enum Page {
     /// What is under the cross, and what to do with it.
     Card { place: Place, line: String, list: Vec<Do>, sel: usize },
     Find { sel: usize },
+    /// What people look for, and the nearest of each.
+    Kinds { nearest: Vec<Option<P>>, sel: usize },
+    /// The nearest of one kind.
+    Near { group: usize, only_open: bool, list: Vec<Row>, sel: usize },
+    /// When a place is open.
+    Hours { name: String, hours: Hours },
     /// "Where are you?"
     Ask { sel: usize },
     /// Streets that meet the one chosen.
@@ -164,6 +175,9 @@ pub struct Atlas {
     pub(crate) line: Vec<P>,
     pub(crate) corner: Option<Corner>,
     pub(crate) greeted: bool,
+    /// Minutes since Monday by the device's clock, and the ones asked about instead.
+    pub(crate) clock: Option<u32>,
+    pub(crate) when: Option<u32>,
     /// Said once, at the foot of the page, until the next key.
     pub(crate) word: String,
     /// Something about storage that stays until it is settled.
@@ -209,6 +223,8 @@ impl Atlas {
             line: Vec::new(),
             corner: None,
             greeted: false,
+            clock: None,
+            when: None,
             word: String::new(),
             trouble: String::new(),
             placed: Vec::new(),
@@ -261,10 +277,13 @@ impl Atlas {
         }
     }
 
-    pub fn load(&mut self, s: Saved) -> Result<(), LoadError> {
+    pub fn load(&mut self, mut s: Saved) -> Result<(), LoadError> {
         if s.version > VERSION {
             return Err(LoadError::NewerVersion(s.version));
         }
+        let now = crate::maps::island_id();
+        let names = [&mut s.map, &mut s.last].into_iter().chain(s.pins.iter_mut().map(|p| &mut p.map)).chain(s.elsewhere.iter_mut().map(|l| &mut l.map));
+        names.filter(|n| crate::maps::OLD_ISLANDS.contains(&n.as_str())).for_each(|n| n.clone_from(&now));
         self.miles = s.miles;
         self.mode = mode(s.mode);
         self.greeted = s.greeted;
@@ -367,6 +386,8 @@ impl Atlas {
             Page::Map => self.on_map(key),
             Page::Card { place, line, list, sel } => self.on_card(key, place, line, list, sel),
             Page::Find { sel } => self.on_find(key, sel),
+            Page::Kinds { nearest, sel } => self.on_kinds(key, nearest, sel),
+            Page::Near { group, only_open, list, sel } => self.on_near(key, group, only_open, list, sel),
             Page::Ask { sel } => self.on_ask(key, sel),
             Page::Cross { street, list, sel } => self.on_cross(key, street, list, sel),
             Page::Menu { sel } => return self.on_menu(key, sel),
@@ -386,7 +407,7 @@ impl Atlas {
                 Key::Backspace | Key::Enter => {}
                 _ => self.open = Page::Help { page },
             },
-            Page::About => {}
+            Page::About | Page::Hours { .. } => {}
         }
         Action::Stay
     }
@@ -431,7 +452,7 @@ impl Atlas {
         self.centre = (self.centre.0.clamp(lo.0, hi.0), self.centre.1.clamp(lo.1, hi.1));
     }
 
-    fn jump(&mut self, to: P, shift: u8) {
+    pub(crate) fn jump(&mut self, to: P, shift: u8) {
         if self.back.len() > 20 {
             self.back.remove(0);
         }
@@ -465,11 +486,17 @@ impl Atlas {
 
     /// What is under the cross, and a line about it.
     pub(crate) fn under(&mut self) -> (Place, String) {
+        let (place, line, _) = self.under_cross();
+        (place, line)
+    }
+
+    /// The same, with what kind of thing it is, if it is one.
+    fn under_cross(&mut self) -> (Place, String, Option<Kind>) {
         let at = self.centre;
         let dots = |n: i32, s: u8| n << s;
         if let Some(&i) = self.my_pins().first().filter(|&&i| distance(self.pins[i].at, at) < dots(10, self.shift) as i64) {
             let p = &self.pins[i];
-            return (Place { at: p.at, name: self.pin_name(i) }, "a pin of yours".into());
+            return (Place { at: p.at, name: self.pin_name(i) }, "a pin of yours".into(), None);
         }
         let mut best: Option<(i64, Kind, P, String)> = None;
         let (l, level) = self.map.level_for(self.shift);
@@ -498,13 +525,13 @@ impl Atlas {
             let title = if name.is_empty() { capital(kind.name()) } else { name.clone() };
             let line = if name.is_empty() { String::new() } else { kind.name().into() };
             let town = if kind.is_settled() { "" } else { &town };
-            return (Place { at: p, name: title }, about(&line, town, near));
+            return (Place { at: p, name: title }, about(&line, town, near), Some(kind));
         }
         if let (Some(s), Some(e)) = (street, edge) {
             let name = record.map_or_else(|| capital(say::unnamed(e.road).trim_start_matches("the ")), |r| r.name);
-            return (Place { at: s.at, name }, about("", &town, near));
+            return (Place { at: s.at, name }, about("", &town, near), None);
         }
-        (Place { at, name: "This spot".into() }, "no street near it".into())
+        (Place { at, name: "This spot".into() }, "no street near it".into(), None)
     }
 
     pub(crate) fn pin_name(&self, i: usize) -> String {
@@ -513,7 +540,17 @@ impl Atlas {
     }
 
     fn card(&mut self) {
-        let (place, mut line) = self.under();
+        let (place, line, kind) = self.under_cross();
+        let near = kind.and_then(|k| {
+            let q = self.map.level_for(self.shift).1.q;
+            crate::near::exactly(&mut self.map, k, place.at, 1 << q)
+        });
+        let line = self.with_hours(line, near.as_ref());
+        self.card_of(place, line, near);
+    }
+
+    /// What there is to do with a place, known or found.
+    pub(crate) fn card_of(&mut self, place: Place, mut line: String, near: Option<Near>) {
         let from = self.here.filter(|h| distance(*h, place.at) > 20);
         if let Some(h) = from {
             let far = say::distance(self.map.header.decimetres(h, place.at) as u64, self.miles);
@@ -523,6 +560,9 @@ impl Atlas {
         let mut list = alloc::vec![Do::WayThere, Do::WayFrom, Do::Pin, Do::IAmHere, Do::Measure];
         if pinned {
             list.insert(3, Do::Unpin);
+        }
+        if let Some(h) = near.and_then(|n| n.hours) {
+            list.push(Do::Hours(h));
         }
         self.open = Page::Card { place, line, list, sel: 0 };
     }
@@ -553,6 +593,7 @@ impl Atlas {
                         }
                     }
                     Do::IAmHere => self.i_am_at(&place),
+                    Do::Hours(id) => self.open_hours(place.name, id),
                     Do::Measure => {
                         self.line = alloc::vec![place.at];
                         self.open = Page::Measure;
@@ -625,12 +666,10 @@ impl Atlas {
                 let place = Place { at: hit.record.at, name };
                 if self.aim == Aim::Look {
                     let line = about(if hit.record.kind == Kind::Street { "" } else { hit.record.kind.name() }, &hit.town, hit.record.near);
-                    self.card();
-                    // The name that was looked for, whatever else is close by.
-                    if let Page::Card { place: p, line: l, .. } = &mut self.open {
-                        (*p, *l) = (place, line);
-                    }
-                    return;
+                    // The one that was looked for, whatever else is close by.
+                    let near = crate::near::exactly(&mut self.map, hit.record.kind, hit.record.at, 1);
+                    let line = self.with_hours(line, near.as_ref());
+                    return self.card_of(place, line, near);
                 }
                 return self.choose(place);
             }
@@ -1009,6 +1048,7 @@ impl Atlas {
                         self.aim = Aim::Look;
                         self.find("");
                     }
+                    Item::Near => self.open_kinds(),
                     Item::Way => self.way_key(),
                     Item::Where => {
                         self.aim = Aim::Here { to: None, walk: false };

@@ -16,6 +16,8 @@ pub struct Index {
     pub records: Vec<u8>,
     /// For each way, where its street's record is, plus one. 0: no name.
     pub of_way: Vec<u32>,
+    /// The same for each thing.
+    pub of_thing: Vec<u32>,
 }
 
 struct Entry {
@@ -59,9 +61,9 @@ pub fn build(world: &World) -> Index {
     for i in order {
         let t = &world.things[i];
         let at = out.records.len() as u32;
-        place[i] = at;
+        place[i] = at + 1;
         let (town, near) = if t.kind.is_settled() { (None, false) } else { (t.town.or_else(|| nearest(t.at)), t.town.is_none()) };
-        head(&mut out.records, t.kind, t.rank, t.at, town.map(|t| place[t]), near, &t.name);
+        head(&mut out.records, t.kind, t.rank, t.at, town.map(|t| place[t] - 1), near, &t.name);
         enter(at, t.kind, t.at, &t.name);
     }
     // One record for all pieces of a street in a town.
@@ -77,7 +79,7 @@ pub fn build(world: &World) -> Index {
         let nodes = &world.ways[longest].nodes;
         let mid = world.nodes[nodes[nodes.len() / 2] as usize];
         let rank = 255 - ways.iter().map(|&w| world.ways[w].road as u8).min().unwrap_or(7);
-        head(&mut out.records, Kind::Street, rank, mid, town.or_else(|| nearest(mid)).map(|t| place[t]), town.is_none(), name);
+        head(&mut out.records, Kind::Street, rank, mid, town.or_else(|| nearest(mid)).map(|t| place[t] - 1), town.is_none(), name);
         let mut list: Vec<(u32, P)> = ways.iter().flat_map(|&w| &houses[w]).map(|&h| (world.houses[h].number, world.houses[h].at)).collect();
         list.sort_unstable();
         list.dedup_by_key(|h| h.0);
@@ -95,6 +97,7 @@ pub fn build(world: &World) -> Index {
         ways.iter().for_each(|&w| out.of_way[w] = at + 1);
     }
     pages(world, list, &mut out);
+    out.of_thing = place;
     out
 }
 

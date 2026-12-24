@@ -1,5 +1,14 @@
 # What's new
 
+## 0.5.0: What's near, and open
+
+- F1, What's near: water to drink, toilets, something to eat, groceries, chemists, doctors, stations, money and benches, each with the nearest one and how far it is.
+- Lists say when a place closes or opens. O leaves only what is open now, and left and right ask about another hour: what will be open at six?
+- The card of a place has its hours for the whole week. What can't be worked out is shown as it was written, and what nobody wrote down is called not known.
+- Getting a map: storing it is quicker, for the storage puts its tables in order once for each megabyte instead of every 4 KB. A computer that falls silent is given up after a minute; before, Atlas could wait for ever. If the storage asks about free space, the page says what matters.
+- Benches, taps, springs, food shops and cash machines are on the map, from close by.
+- Get your maps again to have this: maps made before 0.5 open as before, but have no such lists.
+
 ## 0.4.0: The real world is messy
 
 - Turns read like a person would say them. A pavement takes the name of its street, and a few metres over a crossing are no turn of their own.

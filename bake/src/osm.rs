@@ -124,6 +124,8 @@ fn thing(t: &Tags) -> Option<(Kind, u8)> {
     if gone(t) {
         return None;
     }
+    // Not somebody's own.
+    let open = !matches!(tag(t, "access"), "private" | "no" | "customers");
     let people = tag(t, "population").parse::<u32>().unwrap_or(0);
     let more = |base: u8| base + (32 - people.leading_zeros()).min(24) as u8;
     let found = match tag(t, "place") {
@@ -151,16 +153,22 @@ fn thing(t: &Tags) -> Option<(Kind, u8)> {
         "townhall" => (TownHall, 60),
         "theatre" | "cinema" => (Theatre, 45),
         "ferry_terminal" => (FerryPort, 60),
+        // Water from a fountain is for looking at unless someone says otherwise.
+        "fountain" if tag(t, "drinking_water") == "yes" => (Drinking, 20),
         "fountain" => (Fountain, 10),
-        "toilets" => (Toilets, 15),
+        "drinking_water" | "water_point" if tag(t, "drinking_water") != "no" && open => (Drinking, 20),
+        "toilets" if open => (Toilets, 15),
         "bank" => (Bank, 25),
+        "atm" => (Cash, 5),
+        "bench" => (Bench, 1),
         _ => return None,
     }));
     let found = found.or_else(|| Some(match tag(t, "shop") {
         "" | "no" | "vacant" => return None,
         "bakery" => (Bakery, 25),
         "bicycle" => (BicycleShop, 25),
-        "supermarket" => (Shop, 35),
+        "supermarket" => (Grocer, 35),
+        "convenience" | "greengrocer" | "grocery" => (Grocer, 20),
         "chemist" => (Pharmacy, 30),
         _ => (Shop, 15),
     }));
@@ -176,6 +184,9 @@ fn thing(t: &Tags) -> Option<(Kind, u8)> {
         (_, "bus_stop", ..) => (BusStop, 10),
         (_, _, "lighthouse", ..) => (Lighthouse, 60),
         (_, _, "windmill", ..) => (Windmill, 50),
+        (_, _, "water_tap", ..) if tag(t, "drinking_water") == "yes" && open => (Drinking, 20),
+        (_, _, _, "spring", ..) if tag(t, "drinking_water") == "yes" => (Drinking, 20),
+        (_, _, _, "spring", ..) => (Spring, 15),
         (_, _, _, "peak" | "hill", ..) => (Hill, 3),
         (_, _, _, "bay", ..) => (Bay, 60),
         (.., "castle", _) => (Castle, 60),
@@ -662,7 +673,7 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
         if let Some((kind, rank)) = thing(t).filter(|_| raw.frame.holds(at)) {
             let name = called(t);
             if !name.is_empty() || kind == Kind::Hill || !kind.is_settled() && !kind.is_nature() {
-                world.things.push(Thing { kind, rank, name, at, town: None });
+                world.things.push(Thing { kind, rank, name, at, town: None, hours: tag(t, "opening_hours").trim().to_string() });
             }
         }
     };
@@ -677,7 +688,7 @@ pub fn read_from(feed: &mut dyn Feed, title: &str, cut: Option<Cut>) -> Result<W
         if !name.is_empty() && size > 4000 {
             let rank = ((size as f64).sqrt() / 40.0).clamp(1.0, 255.0) as u8;
             let at = middle(&rings[0]);
-            world.things.push(Thing { kind, rank, name, at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None });
+            world.things.push(Thing { kind, rank, name, at: (at.0.min(max.0 - 1), at.1.min(max.1 - 1)), town: None, hours: String::new() });
         }
         world.areas.push(Area { part, rings });
     };

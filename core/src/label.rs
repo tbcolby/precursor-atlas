@@ -325,6 +325,8 @@ fn order(s: &Spot, shift: u8) -> Option<u32> {
         Park if shift >= 3 => return None,
         Wood | Park | Beach => 720 + big,
         Station | Hospital => 560,
+        Bench if shift > 0 => return None,
+        Drinking | Spring if shift <= 2 => 990,
         Lighthouse | Castle | FerryPort | Harbour | Windmill => 570,
         _ if shift <= 1 => 1000 + big,
         _ if shift == 2 && s.rank >= 40 => 1000 + big,

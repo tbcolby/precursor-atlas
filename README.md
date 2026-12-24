@@ -2,13 +2,14 @@
 
 An offline map for [Precursor](https://precursor.dev) on the Xous OS, drawn like an engraving. Look around, find a name from its first letters, get a way there on foot, by bike or by car, and be told each turn. Once a map is on it, it works without a network, and nobody learns where you looked.
 
-Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd core && cargo test`, `cd bake && cargo test --release`, the same in `link` and `send`). **It has not been run in the emulator or on a real device.** The island that comes with it is invented. [What's new](CHANGELOG.md).
+Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd core && cargo test`, `cd bake && cargo test --release`, the same in `link` and `send`). **It has run in the emulator, never on a real device.** The island that comes with it is invented. [What's new](CHANGELOG.md).
 
 ## What it does
 
 - **A map worth looking at.** Water is ruled in fine lines that crowd at the shore, woods are little trees, towns are hatched with the streets cut out of them, buildings are solid. Ten steps of zoom, from single houses to the whole island.
 - **Names that don't touch.** Towns first, then the busiest streets, along the street they belong to. Where there's no room, a name is left out.
 - **Find**: type a few letters. The nearest comes first, one wrong letter is forgiven, two words work in any order, and `library` or `pub` finds what a place is. `14 mill lane` finds a house; if that number isn't on the map you get the place between its neighbours, marked "about there".
+- **What's near**: water, toilets, something to eat, groceries, chemists, doctors, stations, money, benches. The nearest first, with "open till 18:00" where the map knows the hours. O leaves only what is open, left and right ask about another hour. If nobody knows the hours, it says that.
 - **Ways** on foot, by bike or by car. One way streets and forbidden turns are kept to (on foot neither counts).
 - **Walking**: the next turn in large letters, with a picture of the corner as you see it coming. Enter at each corner.
 - **Where am I?** The map can't tell: Precursor has no satellite receiver. You say so, most easily by the names of two streets that cross. Lost on the way? F3, two streets, and the way starts from there.
@@ -28,6 +29,8 @@ Status: builds at the toolkit's xous-core anchor and passes its host tests (`cd 
 | Anywhere | F1, F2, F3 | Menu, find, the way you have or a new one (F1 and F3 not while typing) |
 | | F4 | Leave |
 | Find | up, down, Enter | Choose, go there |
+| What's near | Enter | The nearest of a kind, then one of them on the map |
+| | `O`, left and right, `N` | Only what is open; an hour earlier or later; now |
 | Way | Enter | Start walking |
 | | `T` `M` `X` `N` `C` | Turns, next way to travel, the way back, a new way, clear |
 | Walking | Enter or right | I'm at the corner: next turn |
@@ -90,15 +93,20 @@ python3 tools/extract.py invent region.osm.pbf 50 60                 # a made-up
 - The same data as `.osm` and `.osm.pbf` gives the same map to the byte; the packed test files are written by a separate program. A part of a map has the same ground under it as the whole, point by point. 13,000 broken files are refused or read, and never stop the program.
 - The program `atlas-send` itself, over a real connection on one computer: a zip code asked for from the other end becomes a map there. A stand-in for `curl` gives the answers, good and bad. Copies broken off at every step, damaged storage, wrong codes and changed bytes.
 - `bake/fixtures/mess.osm`: what goes wrong in real data, once each, and a wood of 200,000 points with 300 clearings.
+- What is near, 400 times, against a look at everything on the big island. Opening hours of 200 random weeks, minute by minute, against the plainest way to say what they mean, and 24 ways of writing them that must not be guessed at.
+- In the emulator, from typing a zip code to looking at the map: 1, 5 and 20 MB, and the last one deleted again. The computer's part was played by a second program in the same emulator, with a made-up map, so no real network was crossed. For 20 MB Xous's network service had to be mended first: as it is, its time limits don't work while nothing comes in, and calling again a program on the same device hangs. Atlas gives up on such a call after a minute.
 - Random keys on every page, damaged maps, storage that stops answering, damaged and future saves.
 
 On a computer a step of the map takes about 15 million instructions and some 4,000 rectangles, from which we guess half a second on the device. That is a guess until someone tries it.
 
 ## Limits
 
-- Storing and fetching maps on the device has been compiled and its parts tested on a computer, but it never ran on Xous. How fast the PDDB writes megabytes, nobody has measured. Zip codes are those of the United States.
+- Getting a map takes time. In the emulator, which doesn't know how slow flash is, storing took 29 seconds for each megabyte and checking 7: 3 minutes for a map of 5 MB, 12 for 20 MB. A real device may well be slower. A map of 2 MB, a mile around a town, is the size to begin with.
+- For a large map the storage of Xous stops about every 7 MB to ask about free space. Someone has to answer, and to name every secret basis. Atlas goes on by itself after that.
+- Zip codes are those of the United States.
 - A page in a browser can't call a computer; there, maps come from the page's own button.
 - Times are guesses from the kind of road. No hills, no traffic, no timetables. On foot and by bike, quiet streets count as a little shorter than busy ones, so the way isn't always the shortest.
+- Opening hours are as good as what people wrote down in OpenStreetMap, and as old as your map. Rules for seasons, school holidays or "by appointment" aren't worked out; they are shown as written. Public holidays are mentioned, not known. The clock is the device's: if it isn't set, you choose the hour. Maps made before 0.5 have no list of what is near.
 - Turns that are forbidden by way of a whole street, not a corner, are not known. Nor are rules that hold only at certain hours, gates and bollards. A street for residents only counts as open.
 - The search knows letters with European accents. Other scripts can be neither typed nor shown: what has no other name and no number there stays without one.
 - `.osm` files are read into the computer's memory whole; `.osm.pbf` files aren't. Blocks packed with anything but zlib must be repacked first, and the tool says how.

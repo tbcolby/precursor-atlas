@@ -47,6 +47,8 @@ pub struct Thing {
     pub name: String,
     pub at: P,
     pub town: Option<usize>,
+    /// When it is open, in OpenStreetMap's way of writing.
+    pub hours: String,
 }
 
 /// A house and the way it stands on.

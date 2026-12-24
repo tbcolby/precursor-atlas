@@ -82,7 +82,11 @@ fn quarters(miles: &str) -> Option<u32> {
 
 pub(crate) fn island() -> Header { Header::read(ORLOCK).expect("the map in the app is tested") }
 
-fn island_id() -> String { format!("{:08x}", island().id) }
+/// The island as it was in 0.1 to 0.4. Its streets haven't moved since, so what was
+/// kept of it belongs to the one there is now.
+pub(crate) const OLD_ISLANDS: [&str; 1] = ["f09f5d54"];
+
+pub(crate) fn island_id() -> String { format!("{:08x}", island().id) }
 
 impl Atlas {
     /// What the app should do now. Ask after every key.
@@ -107,7 +111,7 @@ impl Atlas {
     }
 
     /// Is this another map than the island?
-    pub fn is_other(id: &str) -> bool { !id.is_empty() && id != island_id() }
+    pub fn is_other(id: &str) -> bool { !id.is_empty() && id != island_id() && !OLD_ISLANDS.contains(&id) }
 
     /// Said once, at the foot of the page.
     pub fn tell(&mut self, word: &str) { self.word = word.into(); }
@@ -375,6 +379,9 @@ impl Atlas {
                 let y = TITLE.wrap(c, EDGE, 60, room, 2, "The map is coming over");
                 bar(c, y + 10, *done, *of);
                 PLAIN_TEXT.text(c, EDGE, y + 38, &format!("{} of {}", say::size(*done), say::size(*of)));
+                // Read in the source of the PDDB, and seen: it asks every seven megabytes or so.
+                let y = BOLD.wrap(c, EDGE, y + 76, room, 4, "If your Precursor asks about free space, name every secret basis you have. One you leave out can be overwritten.");
+                PLAIN_TEXT.wrap(c, EDGE, y + 8, room, 3, "That is the storage speaking, not Atlas. A large map may make it ask.");
             }
             Line::Checking { done, of } => {
                 let y = TITLE.wrap(c, EDGE, 60, room, 2, "Checking that all of it is right");

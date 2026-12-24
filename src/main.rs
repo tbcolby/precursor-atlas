@@ -8,6 +8,7 @@ mod app;
 mod disk;
 #[cfg(not(target_family = "wasm"))]
 mod far;
+mod file;
 
 use num_traits::{FromPrimitive, ToPrimitive};
 use precursor_appkit::{app as kit, keys, pump, store};

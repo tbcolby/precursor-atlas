@@ -23,6 +23,10 @@ pub const JUNCTIONS: usize = 5;
 pub const GRID: usize = 6;
 /// One road network for each of the three ways to travel.
 pub const GRAPH: usize = 7;
+/// What there is around a place, by what it is good for, and when it is open. Maps
+/// from before 0.5 have neither.
+pub const PLACES: usize = 10;
+pub const HOURS: usize = 11;
 pub const SECTIONS: usize = 12;
 
 /// Tiles are found through blocks of 16 by 16.
@@ -166,9 +170,14 @@ pub enum Kind {
     Bank,
     Address,
     Other,
+    Grocer,
+    Cash,
+    Bench,
+    Drinking,
+    Spring,
 }
 
-const KINDS: [(Kind, &str); 49] = {
+const KINDS: [(Kind, &str); 54] = {
     use Kind::*;
     [
         (Street, "street"),
@@ -220,6 +229,11 @@ const KINDS: [(Kind, &str); 49] = {
         (Bank, "bank"),
         (Address, "address"),
         (Other, "place"),
+        (Grocer, "food shop"),
+        (Cash, "cash machine"),
+        (Bench, "bench"),
+        (Drinking, "drinking water"),
+        (Spring, "spring"),
     ]
 };
 
@@ -565,7 +579,7 @@ mod tests {
             assert_eq!(Kind::from(i as u8), k);
         }
         assert_eq!(Kind::from(250), Kind::Other);
-        assert_eq!(Kind::Other as usize + 1, KINDS.len());
+        assert_eq!(Kind::Spring as usize + 1, KINDS.len());
     }
 
     #[test]

@@ -22,10 +22,16 @@ Positions are two `i32`. On the invented islands a unit is half a metre. On a ma
 | 5 | Junctions | Crossings: place, the edges that meet, the node in each network, and doubles for turns that are forbidden |
 | 6 | Grid | Which edges pass through each square of 1024 units |
 | 7-9 | Networks | On foot, by bike, by car |
+| 10 | Places | What people look for, a second time, by what it is good for. Empty in maps from before 0.5 |
+| 11 | Hours | When a place is open |
 
 A **tile** is a list of parts: names, water, wood, park, sand, town, building, road, stream, rail, point, pier. Each is a kind byte, a length and data; points are steps from the one before, rounded to what can be seen at that level. Areas are cut at the edge of the tile. Unknown parts are passed over, so new ones can be added.
 
 **Finding a word**: a search by halves in the root, then one page. The root of a town fits in one 4 KB read, so a word that few names have takes two.
+
+**Places.** The number of groups in 4 bytes, then where each begins and how many things it has. A group is a table of boxes, one for each 64 neighbours, then the things, 16 bytes each: place, name's record plus one, kind, hours plus one in 3 bytes. To find the nearest, the boxes are gone through from near to far until none can hold anything nearer. The last group is of things that are only there for their hours.
+
+**Hours.** A byte of bits (1: public holidays are different, 2: only text follows), then spans of the week in minutes since Monday: how many, and for each its beginning and length. `bake/src/hours.rs` works them out of what OpenStreetMap says. What it doesn't understand to the last word is kept as text, and the app shows the text instead of claiming to know.
 
 **The networks** are contraction hierarchies: crossings are put in order of importance, and shortcuts over the unimportant ones are stored with the crossing they skip. A search climbs from both ends and never needs to go down. Nodes are written the most important first, and arcs only ever point back in the file, so that a damaged file can't lead a search in a circle. Costs are tenths of a second. A forbidden turn is a second node for the same crossing, for those who come by that street, without the arcs they may not take.
 
@@ -33,7 +39,7 @@ A **tile** is a list of parts: names, water, wood, park, sand, town, building, r
 
 | Map | Streets | File | Tiles | Names | Roads |
 |---|---|---|---|---|---|
-| Isle of Orlock, in the app | 673 | 334 KB | 147 KB | 45 KB | 141 KB |
+| Isle of Orlock, in the app | 673 | 351 KB | 158 KB | 45 KB | 141 KB |
 | Great Quern, for tests | 10,328 | 4.9 MB | 2.0 MB | 0.6 MB | 2.3 MB |
 
 ## Where a map lives on the device
@@ -52,12 +58,15 @@ A card is JSON: id, title, size, the day it was made, and the SHA-256 of each pi
 
 All keys of a map go into one basis: the one opened last, when the copy begins. A map in the main basis can be read by anyone who has the device unlocked, and which places you carry a map of says something about you. So open a secret basis first if that matters. When it is locked, the app shows the island and says that the map isn't here. Unlock it, and the map is back.
 
-From reading the source of Xous, and **not measured on a device**:
+From reading the source of Xous 0.10.2, and from trying it in the emulator. **Nothing is measured on a device**, and the emulator doesn't know how slow flash is.
 
 - The PDDB has 98 MB of flash on a Precursor (`PDDB_LEN`), shared with everything else.
 - A read from the middle of a key moves at most one 4 KB message at a time and decrypts only the pages it touches, each 4,064 bytes of data. The app asks for single tiles and 4 KB pages.
 - The PDDB's own memory is the limit, more than the flash. It keeps an entry for every page in use, about 17 bytes with the table's spare room, and the table doubles when it is full. A 20 MB map is some 5,200 pages, so a table of about 140 KB; 50 MB is 12,900 pages and 280 KB, of a heap that ends at 2 MB and holds everyone's keys. That is why `bake` speaks up at 20 MB, and `atlas-core` refuses more than 60 MB.
-- How long it takes to write a megabyte, or to read a tile, is unknown to us.
+- `PddbKey::write` puts the whole table in order after every 4 KB, which took 17 seconds for the first megabyte and 41 for the fifth. `src/file.rs` uses the messages of `std::fs` instead, 32 KB at a time, and syncs once for each piece: 29 seconds for each megabyte, the first or the last. Of these about 8 go into making the room. Reading back and checking takes 7.
+- Atlas's heap was 256 KB on opening a map and at most 384 KB while one of 20 MB came in. That map opened within three seconds.
+- The PDDB keeps a list of some 2,000 free pages and must ask for every secret basis to make a new one, about once in 7 MB.
+- Deleting writes each freed page into a log with room for 3,328 of them. When it is full while keys are deleted, the PDDB stops and must be started again. So Atlas has the log emptied before each piece. Deleting 20 MB took a minute and a half.
 
 ## How a map gets there
 

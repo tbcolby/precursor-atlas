@@ -3,6 +3,7 @@
 pub mod build;
 pub mod feed;
 pub mod graph;
+pub mod hours;
 pub mod index;
 pub mod inflate;
 #[allow(clippy::type_complexity, clippy::needless_range_loop, clippy::approx_constant)]
@@ -10,6 +11,7 @@ pub mod island;
 pub mod names;
 pub mod osm;
 pub mod pbf;
+pub mod places;
 pub mod shapes;
 pub mod sides;
 pub mod tidy;

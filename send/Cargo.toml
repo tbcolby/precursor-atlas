@@ -1,6 +1,6 @@
 [package]
 name = "atlas-send"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Hands a map to Atlas on a Precursor over the local network, and can make one of any zip code"
 license = "Apache-2.0"

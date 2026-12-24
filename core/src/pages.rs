@@ -19,7 +19,7 @@ pub(crate) const EDGE: i32 = 12;
 const ROW: i32 = 26;
 pub(crate) const TALL: i32 = 38;
 
-pub(crate) const HELP: [(&str, &[(&str, &str)]); 4] = [
+pub(crate) const HELP: [(&str, &[(&str, &str)]); 5] = [
     ("On the map", &[
         ("Arrows", "move the map"),
         ("+ and -", "nearer and further"),
@@ -38,6 +38,14 @@ pub(crate) const HELP: [(&str, &[(&str, &str)]); 4] = [
         ("cafe harbour", "two words, in any order"),
         ("14 mill lane", "a house. If the number isn't on the map, the place between its neighbours."),
         ("pharmacy", "what a place is works too"),
+    ]),
+    ("What's near", &[
+        ("F1", "What's near: water, toilets, food and more. The list begins at the cross."),
+        ("Enter", "the nearest of a kind, then one of them on the map"),
+        ("O", "only what is open, and back to all"),
+        ("Left Right", "an hour earlier or later, to see what is open then"),
+        ("N", "now again"),
+        ("", "Hours not known means that nobody has told the map. It never guesses."),
     ]),
     ("On the way", &[
         ("Enter", "at each corner, for the next turn"),
@@ -225,6 +233,7 @@ impl Atlas {
                 Do::Unpin => "Take the pin away",
                 Do::IAmHere => "I am here",
                 Do::Measure => "Measure from here",
+                Do::Hours(_) => "When it is open",
             };
             let y = top + 50 + i as i32 * 22;
             chosen(c, Rect::new(4, y, c.w - 5, y + 20), i == sel);
@@ -386,6 +395,9 @@ impl Atlas {
     fn paint_page(&mut self, open: &Page) {
         match open {
             Page::Find { sel } => self.paint_find(*sel),
+            Page::Kinds { nearest, sel } => self.paint_kinds(nearest, *sel),
+            Page::Near { group, only_open, list, sel } => self.paint_near(*group, *only_open, list, *sel),
+            Page::Hours { name, hours } => self.paint_hours(name, hours),
             Page::Menu { sel } => {
                 head(&mut self.page, "Atlas");
                 let miles = self.miles;
@@ -393,6 +405,7 @@ impl Atlas {
                 for (i, item) in MENU.iter().enumerate() {
                     let (text, key) = match item {
                         Item::Find => ("Find a name", "F2"),
+                        Item::Near => ("What's near, and open", ""),
                         Item::Way if trip => ("The way you have", "F3"),
                         Item::Way => ("Find a way", "F3"),
                         Item::Where => ("Say where I am", ""),
@@ -407,7 +420,7 @@ impl Atlas {
                         Item::Leave => ("Leave", "F4"),
                     };
                     let c = &mut self.page;
-                    let y = 38 + i as i32 * 32;
+                    let y = 37 + i as i32 * 32;
                     chosen(c, Rect::new(4, y, c.w - 5, y + 28), i == *sel);
                     TITLE.text(c, EDGE + 14, y + 7, text);
                     PLAIN_TEXT.text_right(c, c.w - EDGE - 10, y + 10, key);

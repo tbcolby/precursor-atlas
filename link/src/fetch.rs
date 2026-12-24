@@ -18,7 +18,7 @@ pub enum Trouble {
     Offer,
     /// Storage said no: full, or its compartment closed.
     Storage,
-    /// Twice something else came out of storage than went in.
+    /// Something else came out of storage than went in.
     Damaged,
 }
 
@@ -34,7 +34,7 @@ impl Trouble {
     }
 
     /// Is it worth calling again by itself?
-    pub fn passes(self) -> bool { matches!(self, Self::Line(LinkError::Line | LinkError::Left)) }
+    pub fn passes(self) -> bool { matches!(self, Self::Damaged | Self::Line(LinkError::Line | LinkError::Left)) }
 }
 
 impl From<LinkError> for Trouble {
@@ -84,9 +84,21 @@ pub fn ask<S: Read + Write>(talk: &mut Talk<S>, what: &Ask) -> Result<Answer, Li
     }
 }
 
-/// Bring a map over, or what is still missing of it. `tell` hears how far it is
-/// and says whether to go on.
+/// Bring a map over, or what is still missing of it, and check it. `tell` hears how
+/// far it is and says whether to go on.
 pub fn fetch<S: Read + Write>(talk: &mut Talk<S>, card: &Card, shelf: &mut dyn Shelf, tell: &mut dyn FnMut(Step) -> bool) -> Result<(), Trouble> {
+    bring(talk, card, shelf, tell)?;
+    match keep(card, shelf, tell) {
+        Err(Trouble::Damaged) => {
+            bring(talk, card, shelf, tell)?;
+            keep(card, shelf, tell)
+        }
+        done => done,
+    }
+}
+
+/// The first half, the only one that needs the line.
+pub fn bring<S: Read + Write>(talk: &mut Talk<S>, card: &Card, shelf: &mut dyn Shelf, tell: &mut dyn FnMut(Step) -> bool) -> Result<(), Trouble> {
     if !card.makes_sense() {
         return Err(Trouble::Offer);
     }
@@ -96,20 +108,22 @@ pub fn fetch<S: Read + Write>(talk: &mut Talk<S>, card: &Card, shelf: &mut dyn S
     if !shelf::start(shelf, card) {
         return Err(Trouble::Storage);
     }
-    for again in [false, true] {
-        for n in 0..card.pieces() {
-            get(talk, card, n, shelf, tell)?;
-        }
-        let bad = check(card, shelf, tell)?;
-        if bad.is_empty() {
-            break;
-        }
+    (0..card.pieces()).try_for_each(|n| get(talk, card, n, shelf, tell))
+}
+
+/// The second: read all of it back, and offer it from now on. Hang up before, for it
+/// takes a while, and a line that is silent for long goes dead. After `Damaged` the
+/// pieces that were bad are gone, and `bring` gets them again.
+pub fn keep(card: &Card, shelf: &mut dyn Shelf, tell: &mut dyn FnMut(Step) -> bool) -> Result<(), Trouble> {
+    if shelf::whole(shelf, &card.id).is_some_and(|c| c.hashes == card.hashes) {
+        return Ok(());
+    }
+    let bad = check(card, shelf, tell)?;
+    if !bad.is_empty() {
         for n in bad {
             shelf.remove(&piece(&card.id, n));
         }
-        if again {
-            return Err(Trouble::Damaged);
-        }
+        return Err(Trouble::Damaged);
     }
     let mut head = vec![0; HEADER];
     let real = shelf.read(&piece(&card.id, 0), 0, &mut head) && Header::read(&head).is_ok_and(|h| h.length == card.size && format!("{:08x}", h.id) == card.id);
@@ -130,6 +144,10 @@ fn get<S: Read + Write>(talk: &mut Talk<S>, card: &Card, n: u32, shelf: &mut dyn
     }
     if !shelf.begin(&name, long) {
         return Err(Trouble::Storage);
+    }
+    // Making room may have taken long. Whoever hears this knows if the line still lives.
+    if !tell(Step::Getting { done: start, of: card.size }) {
+        return Err(Trouble::Stopped);
     }
     let mut at = 0;
     while at < long {

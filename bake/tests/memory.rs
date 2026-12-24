@@ -42,6 +42,7 @@ fn under_300_kb() {
     let base = NOW.load(SeqCst);
     let mut worst = (0, String::new());
     let mut a = Atlas::new(WIDE, HIGH, Some(map));
+    a.clock(Some(1_797_984_000 + 14 * 3600));
     let mut go = |a: &mut Atlas, what: &str, keys: &[Key]| {
         MOST.store(NOW.load(SeqCst), SeqCst);
         let before = a.reads();
@@ -79,6 +80,9 @@ fn under_300_kb() {
     }
     go(&mut a, "all the turns", &[Key::Char('t'), Key::Down, Key::Right, Key::Right]);
     go(&mut a, "walking", &[Key::Enter, Key::Enter, Key::Enter, Key::Enter]);
+    go(&mut a, "what is near", &[Key::F(1), Key::Down, Key::Enter]);
+    go(&mut a, "something to eat", &[Key::Enter, Key::Right, Key::Right, Key::Char('o')]);
+    go(&mut a, "one of them", &[Key::Down, Key::Enter]);
     println!("the way was {} km as the crow flies; the most was {} KB, for {}", far / 2000, worst.0 / 1024, worst.1);
     assert!(far > 20_000, "not much of a way: {far}");
     assert!(worst.0 < 300 * 1024, "{} bytes for {}", worst.0, worst.1);

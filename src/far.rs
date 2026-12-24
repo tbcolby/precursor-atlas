@@ -1,13 +1,14 @@
 //! Calls the computer that has a map, on a thread of its own.
 
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 use atlas_core::maps::{Line, Wish};
-use atlas_core::shelf::Card;
-use atlas_link::fetch::{ask, call, connect, fetch, Step, Trouble};
-use atlas_link::wire::{Code, LinkError};
+use atlas_core::shelf::{Card, Shelf};
+use atlas_link::fetch::{ask, bring, call, connect, keep, Step, Trouble};
+use atlas_link::wire::{Code, LinkError, Talk};
 use atlas_link::{Answer, Ask};
 use precursor_appkit::entropy;
 use precursor_appkit::rng::Trng;
@@ -16,6 +17,16 @@ use crate::disk::Disk;
 
 /// After a break it calls again by itself, so often.
 const AGAIN: u32 = 3;
+/// A call from which nothing is heard for so many seconds is given up. The time limit
+/// of the line itself isn't enough: the network service of Xous looks at it only when
+/// something else happens on a line, and may leave a caller waiting for good.
+const QUIET: u32 = 60;
+/// `connect` makes Xous drop a line that was silent for ten seconds.
+const IDLE: Duration = Duration::from_secs(8);
+/// Two for each piece of the largest map there may be.
+const MOST_WAITS: u32 = 120;
+const STORING: u32 = u32::MAX - 100;
+const OVER: u32 = u32::MAX;
 
 pub struct Far {
     cid: xous::CID,
@@ -41,16 +52,44 @@ impl Far {
         self.stop();
         self.stop = Arc::default();
         let (line, stop, cid, op) = (self.line.clone(), self.stop.clone(), self.cid, self.op);
-        std::thread::spawn(move || {
-            let tell = |l: Line| {
+        // Seconds since the last news. `OVER` after the end, `STORING` while it isn't
+        // the computer that is waited for.
+        let quiet = Arc::new(AtomicU32::new(0));
+        let put = {
+            let quiet = quiet.clone();
+            move |l: Line| {
+                quiet.store(if matches!(l, Line::Done(..) | Line::Failed(_)) { OVER } else { 0 }, SeqCst);
                 if let Ok(mut now) = line.lock() {
                     *now = l;
                 }
                 xous::send_message(cid, xous::Message::new_scalar(op, 0, 0, 0, 0)).ok();
-                !stop.load(SeqCst)
+            }
+        };
+        {
+            let (put, stop, quiet) = (put.clone(), stop.clone(), quiet.clone());
+            std::thread::spawn(move || {
+                while !stop.load(SeqCst) {
+                    std::thread::sleep(Duration::from_secs(5));
+                    match quiet.load(SeqCst) {
+                        OVER => return,
+                        STORING => {}
+                        n if (QUIET..STORING).contains(&n) && !stop.swap(true, SeqCst) => put(Line::Failed("Nothing was heard from your computer for a minute. Is it awake, and on the same network? What came so far is kept.".into())),
+                        n => drop(quiet.compare_exchange(n, n + 5, SeqCst, SeqCst)),
+                    }
+                }
+            });
+        }
+        let mut disk = Patient { disk: Disk::default(), quiet, slow: Arc::default() };
+        std::thread::spawn(move || {
+            let tell = |l: Line| {
+                let on = !stop.load(SeqCst);
+                if on {
+                    put(l);
+                }
+                on
             };
             tell(Line::Calling);
-            let end = match get(&wish, &tell) {
+            let end = match get(&wish, &mut disk, &tell) {
                 Ok(card) => Line::Done(card.id, card.title),
                 Err(why) => Line::Failed(why),
             };
@@ -59,21 +98,71 @@ impl Far {
     }
 }
 
-fn get(wish: &Wish, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
+/// A line that is hung up by a thread of its own: hanging up one that is dead already
+/// can take until something happens on another.
+struct Call(Option<Talk<TcpStream>>);
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            std::thread::spawn(move || drop(t));
+        }
+    }
+}
+
+/// Storage that takes its time: it may have to ask someone where there is room.
+struct Patient {
+    disk: Disk,
+    quiet: Arc<AtomicU32>,
+    /// It took so long that the line is dead by now.
+    slow: Arc<AtomicBool>,
+}
+
+impl Patient {
+    fn wait<T>(&mut self, what: impl FnOnce(&mut Disk) -> T) -> T {
+        self.quiet.store(STORING, SeqCst);
+        let from = Instant::now();
+        let done = what(&mut self.disk);
+        if from.elapsed() > IDLE {
+            self.slow.store(true, SeqCst);
+        }
+        self.quiet.store(0, SeqCst);
+        done
+    }
+}
+
+impl Shelf for Patient {
+    fn names(&mut self) -> Option<Vec<String>> { self.wait(|d| d.names()) }
+
+    fn size(&mut self, name: &str) -> Option<u32> { self.wait(|d| d.size(name)) }
+
+    fn read(&mut self, name: &str, at: u32, out: &mut [u8]) -> bool { self.wait(|d| d.read(name, at, out)) }
+
+    fn begin(&mut self, name: &str, size: u32) -> bool { self.wait(|d| d.begin(name, size)) }
+
+    fn add(&mut self, bytes: &[u8]) -> bool { self.wait(|d| d.add(bytes)) }
+
+    fn settle(&mut self) -> bool { self.wait(|d| d.settle()) }
+
+    fn remove(&mut self, name: &str) -> bool { self.wait(|d| d.remove(name)) }
+}
+
+fn get(wish: &Wish, disk: &mut Patient, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
     let code = Code::parse(&wish.code).ok_or("There is a typing mistake in the code.")?;
     let xns = xous_names::XousNames::new().map_err(|_| "No random numbers, so no safe call.")?;
     let mut trng = Trng::new(&xns).map_err(|_| "No random numbers, so no safe call.")?;
-    let mut disk = Disk::default();
     // What is wanted: once it is made, the map itself.
     let mut found: Option<Card> = None;
     let mut asked = wish.place.is_empty();
-    let mut breaks = 0;
+    // Breaks of the line, and how often storage was too slow for it.
+    let (mut breaks, mut waits) = (0, 0);
     loop {
         let mut once = || -> Result<Card, Result<Trouble, String>> {
             let mut random = [0u8; 32];
             entropy::fill(&mut trng, &mut random).map_err(|_| Err("No random numbers, so no safe call.".to_string()))?;
             let line = connect(&wish.address).map_err(|e| Ok(e.into()))?;
-            let mut talk = call(line, &code, random).map_err(|e| Ok(e.into()))?;
+            let mut line = Call(Some(call(line, &code, random).map_err(|e| Ok(e.into()))?));
+            let Some(talk) = &mut line.0 else { return Err(Ok(LinkError::Line.into())) };
             let card = match &found {
                 Some(c) => c.clone(),
                 None => {
@@ -82,7 +171,7 @@ fn get(wish: &Wish, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
                         next = Ask::Make { place: wish.place.clone(), quarter_miles: wish.quarter_miles };
                     }
                     loop {
-                        let answer = ask(&mut talk, &next).map_err(|e| Ok(e.into()))?;
+                        let answer = ask(talk, &next).map_err(|e| Ok(e.into()))?;
                         asked = true;
                         next = Ask::Look;
                         match answer {
@@ -100,21 +189,32 @@ fn get(wish: &Wish, tell: &dyn Fn(Line) -> bool) -> Result<Card, String> {
                 }
             };
             found = Some(card.clone());
+            let slow = disk.slow.clone();
+            slow.store(false, SeqCst);
             let mut step = |s: Step| {
                 tell(match s {
                     Step::Getting { done, of } => Line::Getting { done, of },
                     Step::Checking { done, of } => Line::Checking { done, of },
-                })
+                }) && !(slow.load(SeqCst) && matches!(s, Step::Getting { .. }))
             };
-            fetch(&mut talk, &card, &mut disk, &mut step).map_err(Ok)?;
+            match bring(talk, &card, disk, &mut step) {
+                Err(Trouble::Stopped) if disk.slow.load(SeqCst) => return Err(Ok(LinkError::Line.into())),
+                done => done.map_err(Ok)?,
+            }
+            drop(line);
+            keep(&card, disk, &mut step).map_err(Ok)?;
             Ok(card)
         };
         match once() {
             Ok(card) => return Ok(card),
             Err(Err(why)) => return Err(why),
-            Err(Ok(t)) if t.passes() && breaks < AGAIN && (asked || found.is_some()) => {
-                breaks += 1;
-                log::info!("the line broke, calling again");
+            Err(Ok(t)) if t.passes() && breaks < AGAIN && waits < MOST_WAITS && (asked || found.is_some()) => {
+                if disk.slow.load(SeqCst) {
+                    waits += 1;
+                } else {
+                    breaks += 1;
+                }
+                log::info!("{t:?}, calling again");
                 if !tell(Line::Calling) {
                     return Err(Trouble::Stopped.text().into());
                 }

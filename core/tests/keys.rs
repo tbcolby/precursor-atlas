@@ -50,7 +50,7 @@ fn key(d: &mut Dice) -> Key {
         15 => Key::Char('+'),
         16 => Key::Char('-'),
         17 => Key::Char(' '),
-        18 => Key::Char(['m', 'x', 't', 'c', 'n'][d.upto(5)]),
+        18 => Key::Char(['m', 'x', 't', 'c', 'n', 'o'][d.upto(6)]),
         19 => Key::Char(['é', '€', '😀', '_', '\'', '"', '9'][d.upto(7)]),
         _ => Key::Char((b'a' + d.upto(26) as u8) as char),
     }
@@ -65,6 +65,7 @@ fn any_keys_at_all() {
         let mut d = Dice(seed);
         let mut a = Atlas::new(WIDE, HIGH, None);
         let mut glass = vec![false; (WIDE * HIGH) as usize];
+        a.clock((d.upto(3) > 0).then(|| 1_798_000_000 + d.upto(1 << 20) as u64));
         for n in 0..250 {
             if a.on_key(key(&mut d)) == Action::Leave {
                 a.repaint();
@@ -147,7 +148,7 @@ fn a_pin_and_its_note_stay() {
     assert!(a.to_saved().pins.is_empty());
 }
 
-const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json")];
+const SAVES: &[&str] = &[include_str!("saves/0.1.json"), include_str!("saves/0.2.json"), include_str!("saves/0.3.json"), include_str!("saves/0.4.json"), include_str!("saves/0.5.json")];
 
 #[test]
 fn old_and_strange_saves() {
@@ -165,6 +166,12 @@ fn old_and_strange_saves() {
     // A pin of another map isn't lost.
     assert_eq!(s.pins[1].map, "another");
     }
+    // What was kept of the island as it was until 0.4 belongs to the island there is now.
+    let mut a = Atlas::new(WIDE, HIGH, None);
+    a.load(serde_json::from_str(&SAVES[3].replace("MAP", "f09f5d54").replace("0badcafe", "f09f5d54")).unwrap()).unwrap();
+    let s = a.to_saved();
+    assert_eq!((&s.map, &s.last, &s.pins[0].map, s.here), (&id, &id, &id, Some((13000, 17000))));
+    assert!(s.journey.is_some() && !Atlas::is_other("f09f5d54"));
     // Nothing, a part, too much.
     for text in ["{}", r#"{"version":1}"#, r#"{"version":0,"pins":[{}],"new":[1,2,{"a":null}]}"#] {
         let mut a = Atlas::new(WIDE, HIGH, None);
@@ -187,6 +194,80 @@ fn old_and_strange_saves() {
     let before = a.to_saved();
     assert_eq!(a.load(Saved { version: VERSION + 1, ..Default::default() }), Err(LoadError::NewerVersion(VERSION + 1)));
     assert_eq!(a.to_saved(), before);
+}
+
+/// The island as a map from before 0.5: without what is near, and when it is open.
+fn older() -> Map {
+    let mut h = atlas_core::format::Header::read(ORLOCK).unwrap();
+    h.sections[10..].fill((0, 0));
+    let mut b = h.write();
+    b.extend(&ORLOCK[1024..]);
+    Map::open(Box::new(b)).unwrap()
+}
+
+fn see(a: &mut Atlas) -> Vec<bool> {
+    a.draw(|_, _| {});
+    let c = a.picture();
+    (0..HIGH).flat_map(|y| (0..WIDE).map(move |x| (x, y))).map(|(x, y)| c.get(x, y)).collect()
+}
+
+#[test]
+fn what_is_near_and_open() {
+    let to_list: &[Key] = &[Key::F(1), Key::Down, Key::Enter, Key::Enter];
+    // Wednesday 23 December 2026: at noon, and at three in the night.
+    let (noon, night) = (1_797_984_000 + 12 * 3600, 1_797_984_000 + 3 * 3600);
+    let mut a = app();
+    a.clock(Some(noon));
+    press_all(&mut a, to_list);
+    let day = see(&mut a);
+    a.on_key(Key::Char('o'));
+    let open = see(&mut a);
+    assert!(day != open, "some are closed at noon");
+    // Another hour changes what is listed, and N comes back to now.
+    press_all(&mut a, &[Key::Left; 9]);
+    let three = see(&mut a);
+    assert!(three != open);
+    a.on_key(Key::Char('n'));
+    assert!(see(&mut a) == open);
+    // The same hour by the clock shows the same, but for the word before it.
+    let mut b = app();
+    b.clock(Some(night));
+    press_all(&mut b, to_list);
+    b.on_key(Key::Char('o'));
+    let clock = see(&mut b);
+    let below = |v: &[bool]| v[(WIDE * 54) as usize..].to_vec();
+    assert!(below(&clock) == below(&three));
+    // To one of them, and the way there starts as from anywhere else.
+    a.on_key(Key::Enter);
+    a.on_key(Key::Enter);
+    press(&mut a, "");
+    a.on_key(Key::Down);
+    a.on_key(Key::Enter);
+    press(&mut a, "library");
+    a.on_key(Key::Enter);
+    assert!(a.to_saved().journey.is_some());
+    // Without a clock nothing is said to be open.
+    let mut c = app();
+    press_all(&mut c, to_list);
+    let before = see(&mut c);
+    c.on_key(Key::Char('o'));
+    let word = see(&mut c);
+    c.on_key(Key::Up);
+    assert!(word != before && see(&mut c) == before);
+}
+
+#[test]
+fn an_older_map_says_so() {
+    let mut a = Atlas::new(WIDE, HIGH, Some(older()));
+    a.on_key(Key::Enter);
+    let map = see(&mut a);
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Enter]);
+    assert!(see(&mut a) != map, "it says why there is no list");
+    a.on_key(Key::Backspace);
+    a.on_key(Key::Enter);
+    press(&mut a, "cafe");
+    a.on_key(Key::Enter);
+    a.on_key(Key::Enter);
 }
 
 /// A map on storage that stops answering.
@@ -282,7 +363,7 @@ fn kept(id: &str, title: &str, have: u32) -> Kept {
 fn choosing_getting_and_deleting_maps() {
     let mut a = app();
     press(&mut a, "");
-    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
     assert_eq!(a.order(), Some(Order::List));
     assert_eq!(a.order(), None);
     a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
@@ -291,7 +372,7 @@ fn choosing_getting_and_deleting_maps() {
     assert_eq!(a.order(), Some(Order::Open(Some("0000000a".into()))));
     assert_eq!(a.to_saved().last, "0000000a");
     // Deleting asks, and Backspace means no.
-    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
     a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
     a.order();
     press_all(&mut a, &[Key::Down, Key::Char('d'), Key::Backspace]);
@@ -331,7 +412,7 @@ fn choosing_getting_and_deleting_maps() {
     press_all(&mut a, &[Key::F(1), Key::Backspace]);
     assert_eq!(a.order(), None);
     assert!(!a.line_news(Line::Done("0000000c".into(), "New".into())), "not on that page");
-    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    press_all(&mut a, &[Key::F(1), Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
     a.shelf(Some(vec![kept("0000000a", "Fennel", 3), kept("0000000b", "Half", 1)]));
     a.order();
     a.line_news(Line::Getting { done: 6, of: 10 });

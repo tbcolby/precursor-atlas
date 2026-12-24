@@ -33,6 +33,8 @@ fn main() {
         Map::open(Box::new(bytes)).expect("not a map")
     });
     let mut app = Atlas::new(WIDE, HIGH, map);
+    // A Wednesday, 14:20.
+    app.clock(std::env::var_os("NOCLOCK").is_none().then_some(1_797_984_000 + 14 * 3600 + 20 * 60));
     app.draw(|_, _| {});
     let mut n = 0;
     for word in keys {

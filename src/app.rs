@@ -41,6 +41,8 @@ pub struct App {
     /// A key came since the last tick.
     busy: bool,
     disk: Disk,
+    /// For what is open now.
+    clock: llio::LocalTime,
     /// The call to a computer.
     #[cfg(not(target_family = "wasm"))]
     far: Option<Far>,
@@ -62,6 +64,7 @@ impl App {
             pump: None,
             busy: false,
             disk: Disk::default(),
+            clock: llio::LocalTime::new(),
             #[cfg(not(target_family = "wasm"))]
             far: None,
         };
@@ -157,6 +160,10 @@ impl App {
             Order::Remove(id) => {
                 // Not from under the reader's feet.
                 self.atlas.leave_map(&id);
+                // Some four seconds for each megabyte, and nothing else happens meanwhile.
+                self.atlas.tell("Deleting. A large map takes a minute or two.");
+                self.draw();
+                self.atlas.tell("");
                 if !shelf::remove(&mut self.disk, &id) {
                     self.atlas.tell("That didn't work. Try it once more.");
                 }
@@ -225,12 +232,16 @@ impl App {
         if let Some(p) = &self.pump {
             p.run();
         }
+        self.look_at_the_clock();
         let action = self.atlas.on_key(key);
         if let Some(order) = self.atlas.order() {
             self.follow(order);
         }
         action
     }
+
+    /// `None` until someone has set the time.
+    fn look_at_the_clock(&mut self) { self.atlas.clock(self.clock.get_local_time_ms().map(|ms| ms / 1000)); }
 
     /// Something else has been on the screen: paint all of it.
     pub fn invalidate(&mut self) { self.atlas.repaint(); }

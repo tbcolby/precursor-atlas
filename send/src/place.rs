@@ -56,9 +56,10 @@ pub fn question(cut: &Cut, detail: bool) -> String {
     let (building, number) = if detail { ("way[building];", "|addr:housenumber") } else { ("", "") };
     format!(
         "[out:xml][timeout:120][maxsize:536870912][bbox:{s:.5},{w:.5},{n:.5},{e:.5}];\n\
-        (way[highway];{building}way[natural];way[landuse];way[leisure];way[waterway];way[railway];way[amenity];way[tourism];way[route=ferry];way[man_made=pier];)->.w;\n\
+        (way[highway];{building}way[natural];way[landuse];way[leisure];way[waterway];way[railway];way[amenity];way[tourism];way[shop];way[route=ferry];way[man_made=pier];)->.w;\n\
         rel[type=multipolygon][~\"^(natural|landuse|leisure|water|waterway)$\"~\".\"]->.m;rel[type=restriction]->.t;way(r.m)(if:count_members()<2000)->.x;\n\
-        node[~\"^(name|amenity|shop|tourism{number}|place|public_transport)$\"~\".\"]->.p;\n\
+        node[~\"^(name|amenity|shop|tourism{number}|place|public_transport)$\"~\".\"]->.p1;\n\
+        (node.p1;node[natural~\"^(spring|peak|hill)$\"];node[man_made=water_tap];node[highway=bus_stop];)->.p;\n\
         (.w;.x;)->.a;node(w.a)->.n;(.p;.n;);out body qt;.a out body qt;(.m;.t;);out body qt;"
     )
 }
